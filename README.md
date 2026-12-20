@@ -68,17 +68,17 @@ STEP 2 - to_bytes(): the same reading packed into 18 bytes
 STEP 3 + 4 - protocol.py: what went over the air (what a recorder captures)
   [pairing] Pairing Request    Reader/App   7 B clear      01 03 00 09 10 07 07
   [pairing] Pairing Response   Implant      7 B clear      02 03 00 09 10 07 07
-  [pairing] Public Key         Reader/App  64 B clear      b9 a9 aa 96 62 44 3e 82 e3 27 6f 67 f1 bb cb 0b 15 be da 62 49 7c 9e 37 ...
-  [pairing] Public Key         Implant     64 B clear      ee 00 59 fa 2d ab c0 00 67 63 12 33 e1 f2 de 62 63 63 3c 86 93 55 87 70 ...
-  [pairing] Pairing Confirm    Implant     16 B clear      d1 ed 12 a5 f5 24 5b 4a f5 da ef 13 e5 76 c9 4f
-  [pairing] Pairing Random     Reader/App  16 B clear      fa 49 fa e8 2d 6d 6b 5e fe 5b 87 eb 45 a0 f8 b0
-  [pairing] Pairing Random     Implant     16 B clear      01 4d a5 59 e1 31 4a 20 72 8f a0 1d 83 56 34 20
-  [pairing] DHKey Check        Reader/App  16 B clear      fb d8 f4 21 63 a2 4f c8 fc 59 da fa ad be a6 ed
-  [pairing] DHKey Check        Implant     16 B clear      a4 90 94 20 43 68 8e 3e 1b 95 1a 1a 99 e6 8c ac
-  [pairing] Key Distribution   Implant     49 B ENCRYPTED  f6 cb a6 ad 99 31 53 6a b6 7f 8b a1 b3 cb 41 c1 fb 73 f4 94 a6 21 f9 f8 ...
-  [night 1] LL_ENC_REQ         Reader/App  12 B clear      a0 c0 2a 39 ad 95 83 44 f7 64 06 24
-  [night 1] LL_ENC_RSP         Implant     12 B clear      08 19 90 44 b5 8d 05 21 a8 10 c7 94
-  [night 1] Data               Implant     35 B ENCRYPTED  a7 72 5e 81 6d 6d 69 15 e1 2a da 1a 09 13 27 3a 58 65 9a 71 c3 26 ab 90 ...
+  [pairing] Public Key         Reader/App  64 B clear      98 af da 3d 10 2e 86 7e 46 d1 12 de 2c 0d f4 d4 11 e9 6a 20 f3 1a 8c c8 ...
+  [pairing] Public Key         Implant     64 B clear      2e 9b 56 ad 70 d2 db 30 42 65 9a 9d 7b 62 05 7e b6 b3 f5 8a 16 dc 19 f6 ...
+  [pairing] Pairing Confirm    Implant     16 B clear      a6 f4 94 d1 f5 41 32 90 71 6c 4c b8 d4 51 2d fd
+  [pairing] Pairing Random     Reader/App  16 B clear      10 a9 d3 15 c3 17 33 99 f1 61 73 54 1c 8f ec 98
+  [pairing] Pairing Random     Implant     16 B clear      95 14 f7 d3 ba 11 4e 79 51 34 43 3e 77 be ec 01
+  [pairing] DHKey Check        Reader/App  16 B clear      56 6a 1d f3 da f0 ad 5a 83 02 85 4d a3 4b c0 24
+  [pairing] DHKey Check        Implant     16 B clear      34 1d 98 76 7c cf 39 a3 2e 78 e5 9d fa a9 95 0e
+  [pairing] Key Distribution   Implant     49 B ENCRYPTED  00 62 5f 47 c3 d2 00 61 32 bd 0a 6a 23 3d 28 bd bf f5 12 e4 37 d1 78 34 ...
+  [night 1] LL_ENC_REQ         Reader/App  12 B clear      5e 30 21 43 f2 df 49 5f 09 0f 20 d1
+  [night 1] LL_ENC_RSP         Implant     12 B clear      43 6b f9 28 ff 40 24 bb d4 97 4f 61
+  [night 1] Data               Implant     35 B ENCRYPTED  9b bf ed a2 d0 54 a8 2e e9 bf 32 68 49 0c c6 84 a7 f5 94 a3 8c 81 8d 4c ...
   -> the telemetry is inside the last 'Data' packet: unreadable without the key.
 
 STEP 5 - years later: attacker + quantum computer, using only the recording
@@ -148,6 +148,7 @@ Besides the silent recorder, the attacker can now **act**. All attacks exist onl
 | `battery_drain` | An unknown device opens thousands of connections | A flood of connection requests; next night, a battery drop |
 | `malicious_command` | Fake pairing, then an unscheduled change of the lower rate setting | Pairing + command from an unknown device; next night, the pacemaker paces ~100% |
 | `replay` | An old clinic command is re-sent with a spoofed clinic address | The implant rejects it (new session key, integrity check fails) |
+| `stealthy_drain` | A few connections a day (12-19), staying just under a known alarm threshold of 20 | A small number of connection requests from an unknown device |
 
 Two implant rules are **unknown** (manufacturers do not publish them), so they are parameters: whether pairing is open to anyone (`pairing_open`) and whether any bonded device may change settings (`bonded_devices_can_program`). Both default to open, the worst case. Use `--closed-pairing` to compare.
 
@@ -191,12 +192,19 @@ ATTACK 5 - replay: an old clinic command is re-sent, pretending to be the clinic
   implant replied: {'LL_ENC_RSP': 1, 'LL_TERMINATE_MIC_FAILURE': 1}
   outcome:         {'event': 'replay', 'applied': False}
   Guardian radio:  {'radio_connect_requests': 1, 'radio_commands': 1, 'radio_clinic_packets': 3, 'radio_failed_encryptions': 1}
-  night 6:        battery 98.53% | heart rate 69 bpm (min 57) | pacing 26% | lower rate 50 bpm
+  night 6:        battery 98.92% | heart rate 63 bpm (min 51) | pacing 23% | lower rate 50 bpm
+
+ATTACK 6 - stealthy_drain: a few connections a day, staying under a known alarm threshold
+  attacker sent:   {'CONNECT_IND': 13}
+  implant replied: nothing
+  outcome:         {'event': 'stealthy_drain', 'device': 'Unknown-4f58', 'connections': 13}
+  Guardian radio:  {'radio_connect_requests': 13, 'radio_unknown_devices': 1}
+  night 7:        battery 98.5% | heart rate 69 bpm (min 57) | pacing 26% | lower rate 50 bpm
 ```
 
 ### The dataset
 
-`generate_dataset.py` simulates many patients day by day and writes one row per patient per day: what the Guardian observed (radio counts + nightly telemetry) and the true label. Normal days include deliberate noise: legitimate setting changes at clinic visits (every 90 days) and, now and then, a harmless unknown device trying one connection. Attacks that happen while the patient is away from the Guardian (15%) leave no radio trace, only telemetry. This dataset is what Phase 5 will use to compare a rule-based detector with an anomaly-detection model.
+`generate_dataset.py` simulates many patients day by day and writes one row per patient per day: what the Guardian observed (radio counts + nightly telemetry) and the true label. Normal days include deliberate noise: legitimate setting changes at clinic visits (every 90 days) and, now and then, a harmless unknown device trying one connection. Attacks that happen while the patient is away from the Guardian (15%) leave no radio trace, only telemetry. Phase 5 uses this dataset to compare a rule-based detector with an anomaly-detection model.
 
 ```
 $ python generate_dataset.py
@@ -205,15 +213,68 @@ Wrote 18250 rows (50 patients x 365 days) to data/dataset.csv
 Average of each column per label (what the Guardian saw that day):
 
   label                days    connects    pairings    commands  failed enc batt drop %    rate chg    pacing %    in range
-  normal              17345        0.04        0.00        0.00        0.00        0.03        0.01       59.43        1.00
-  passive_recording     186        0.00        0.00        0.00        0.00        0.04        0.01       60.57        0.83
-  fake_pairing          188        0.85        0.85        0.00        0.00        0.02        0.01       58.62        0.85
-  battery_drain         171     1757.65        0.00        0.00        0.00        1.03        0.00       59.18        0.88
-  malicious_command     185        1.75        0.88        0.88        0.00        0.03        1.00      100.00        0.88
-  replay                175        0.92        0.00        0.92        0.92        0.01        0.00       61.03        0.92
+  normal              17351        0.04        0.00        0.00        0.00        0.03        0.01       51.68        1.00
+  passive_recording     148        0.00        0.00        0.00        0.00        0.02        0.00       51.06        0.88
+  fake_pairing          158        0.85        0.85        0.00        0.00        0.03        0.00       54.76        0.85
+  battery_drain         155     1748.68        0.00        0.00        0.00        1.06        0.00       53.18        0.87
+  malicious_command     159        1.75        0.87        0.87        0.00        0.02        1.00      100.00        0.87
+  replay                135        0.91        0.00        0.91        0.91        0.02        0.00       51.92        0.91
+  stealthy_drain        144       13.67        0.00        0.00        0.00        0.03        0.00       47.83        0.87
 
   passive_recording looks exactly like a normal day: a silent recorder leaves no trace.
 ```
+
+## Phase 5: rules vs AI
+
+`run_detection.py` compares three detectors on the same test days (patients 26-50, days 61-365). Patients 1-25 train the global model; each test patient's days 1-60 are their personal baseline.
+
+| Detector | How it works | Size |
+|---|---|---|
+| **Rules (MedMon-style)** | Six hand-written rules: unknown pairing, 20+ connections, command outside the clinic, failed encryption, setting changed outside the clinic, battery drop > 0.8% | 6 thresholds |
+| **Per-patient baseline (AI)** | Learns each patient's median and spread for 12 columns, alerts when a day is more than 6 spreads away. Frozen after learning, except heart rate and pacing, which it re-learns for 14 days after each clinic visit | 24 numbers |
+| **Global Isolation Forest (AI)** | scikit-learn model trained once on normal days from other patients | ~160 KB |
+
+All three stay quiet on clinic days ("clinic mode").
+
+```
+$ python run_detection.py
+STEP 1 - dataset: 18250 days (50 synthetic patients x 365 days)
+STEP 2 - split: patients 1-25 train the global model; patients 26-50 are tested
+         on days 61-365 (7625 days). Days 1-60 are each test patient's baseline.
+
+STEP 3 - share of days with an alert (higher is better for attacks, lower for normal days)
+
+                                Rules (MedMon-style)     Per-patient baseline (AI)  Global Isolation Forest (AI)
+  normal                                        0.0%                          0.0%                          0.0%
+  passive_recording                             0.0%                          0.0%                          0.0%
+  fake_pairing                                 80.3%                         80.3%                          0.0%
+  battery_drain                                95.2%                         91.9%                         40.3%
+  malicious_command                           100.0%                        100.0%                         88.2%
+  replay                                       93.8%                         93.8%                          2.1%
+  stealthy_drain                                0.0%                         72.6%                          0.0%
+  false alarms/year                              0.0                           0.0                           0.0
+
+  Attacks that happened AWAY from the Guardian (only the nightly telemetry can show them):
+  fake_pairing                                  0.0%                          0.0%                          0.0%
+  battery_drain                                57.1%                         28.6%                          0.0%
+  malicious_command                           100.0%                        100.0%                          0.0%
+  replay                                        0.0%                          0.0%                          0.0%
+  stealthy_drain                                0.0%                          0.0%                          0.0%
+
+STEP 4 - does it fit on a small chip?
+
+  Rules (MedMon-style)           model size ~      24 bytes   time per day ~    1.0 microseconds (laptop)
+  Per-patient baseline (AI)      model size ~      96 bytes   time per day ~    1.7 microseconds (laptop)
+  Global Isolation Forest (AI)   model size ~ 156,896 bytes   time per day ~    5.0 microseconds (laptop)
+```
+
+**What this shows (and what it does not):**
+
+- On the attacks we already knew, **simple rules are as good as the AI** or better. For example, they catch battery drains while the patient is away from the Guardian more often, because a fixed "battery dropped > 0.8%" is sharper than a learned spread.
+- The per-patient AI catches the **`stealthy_drain`** that the rules miss completely, because the attacker stayed just under the rules' threshold. That is the real argument for learning each patient's normal: rules are public and fixed, so they can be dodged. A careful attacker could also stay under the AI's threshold, so the advantage is real but limited.
+- A **global** model, not personalized, does poorly and is far bigger. Personalization matters more than model complexity.
+- **Zero false alarms is a property of our synthetic data**, not a result about real patients. Real days are messier.
+- Nothing detects the **passive recorder**: only the shield works against it.
 
 ## Getting started
 
@@ -232,6 +293,7 @@ python trace_one_night.py --json trace.json   # same, saved as JSON
 python trace_guardian_night.py       # the full Guardian flow (try --shield 0)
 python trace_attacks.py              # each Phase 4 attack, step by step
 python generate_dataset.py           # labeled dataset -> data/dataset.csv
+python run_detection.py              # Phase 5: rules vs AI
 python -m pytest      # run the tests
 ```
 
@@ -244,6 +306,7 @@ LatticeHeart/
 ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
 ├── trace_attacks.py        # each Phase 4 attack, step by step
 ├── generate_dataset.py     # writes the labeled dataset (CSV) and a summary
+├── run_detection.py        # Phase 5: compares rules, per-patient AI and a global model
 ├── latticeheart/
 │   ├── crypto.py           # math only: ECDH, ML-KEM, HKDF, AES-CCM
 │   ├── protocol.py         # BLE pairing model, encrypted sessions, recording attacker
@@ -253,6 +316,7 @@ LatticeHeart/
 │   ├── attacks.py          # Phase 4 active attacks + legitimate clinic visits
 │   ├── monitor.py          # what the Guardian's radio can observe
 │   ├── dataset.py          # builds the labeled dataset, one row per patient per day
+│   ├── detection.py        # rule detector, per-patient baseline, Isolation Forest, evaluation
 │   ├── scenarios.py        # scenarios A-D and the full Guardian flow (returns data, prints nothing)
 │   └── report.py           # formatting and printing only
 └── tests/                  # pytest tests
@@ -270,7 +334,7 @@ LatticeHeart/
   - [x] ML-KEM-768 sealing from the Guardian to the hospital
   - [x] Scenario D: Guardian with a radio shield during every exchange
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
-- [ ] **Phase 5:** anomaly detection compared against a simple rule-based baseline
+- [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
 - [ ] **Phase 6:** final results table (attack × protection layer)
 
 ## Known simplifications

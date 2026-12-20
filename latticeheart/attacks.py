@@ -14,6 +14,9 @@ description of what happened.
   battery_drain       an unknown device opens thousands of connections
   malicious_command   fake pairing, then an unscheduled settings change
   replay              an old clinic command is re-sent with a spoofed address
+  stealthy_drain      a drain that stays just under a known alarm threshold
+                      (fewer than 20 connections a day), to test detectors
+                      against an attacker who knows the rules
 """
 import random
 from dataclasses import dataclass, field
@@ -91,6 +94,14 @@ def battery_drain(day: Day) -> dict:
             "battery_lost_percent": round(day.implant.extra_drain_percent - before, 3)}
 
 
+def stealthy_drain(day: Day) -> dict:
+    stranger = f"Unknown-{day.rng.randrange(1 << 16):04x}"
+    attempts = day.rng.randint(12, 19)
+    for _ in range(attempts):
+        day.implant.accept_connection(day.air, stranger, day.next_session())
+    return {"event": "stealthy_drain", "device": stranger, "connections": attempts}
+
+
 def malicious_command(day: Day) -> dict:
     paired = fake_pairing(day)
     stranger = paired["device"]
@@ -125,4 +136,5 @@ ATTACKS = {
     "battery_drain": battery_drain,
     "malicious_command": malicious_command,
     "replay": replay,
+    "stealthy_drain": stealthy_drain,
 }

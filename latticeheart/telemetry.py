@@ -118,11 +118,13 @@ class TelemetryGenerator:
         avg = self.resting_rate + rng.randint(-4, 6)
         minimum = avg - rng.randint(8, 15)
         maximum = avg + rng.randint(30, 60)
-        pacing = min(100, max(0, self.base_pacing + rng.randint(-5, 5)))
-        if minimum < lower_rate_bpm:  # the pacemaker keeps the heart at or above the lower rate
+        # The closer the lower rate gets to the patient's own resting rhythm, the more
+        # beats the pacemaker has to trigger. Far above it, it paces almost every beat.
+        takeover = max(0, lower_rate_bpm - (self.resting_rate - 10)) * 6
+        pacing = min(100, max(0, self.base_pacing + takeover + rng.randint(-5, 5)))
+        if minimum < lower_rate_bpm:  # the pacemaker never lets the heart go below the lower rate
             minimum = lower_rate_bpm
             avg = max(avg, lower_rate_bpm + rng.randint(1, 4))
-            pacing = min(100, max(pacing, 100 - (self.resting_rate - lower_rate_bpm) * 4 + rng.randint(-3, 0)))
         episodes = []
         if rng.random() < self.EPISODE_CHANCE_PER_DAY:
             ep_type = rng.choice(list(EpisodeType))

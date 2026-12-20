@@ -48,7 +48,7 @@ def main() -> None:
     print("Average of each column per label (what the Guardian saw that day):\n")
     header = f"  {'label':18} {'days':>6} " + " ".join(f"{name:>11}" for _, name in SUMMARY_COLUMNS)
     print(header)
-    for label in ["normal", "passive_recording", "fake_pairing", "battery_drain", "malicious_command", "replay"]:
+    for label in ["normal", "passive_recording", "fake_pairing", "battery_drain", "malicious_command", "replay", "stealthy_drain"]:
         subset = [r for r in rows if r["label"] == label]
         if not subset:
             continue

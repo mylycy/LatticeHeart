@@ -24,6 +24,7 @@ EXPLAIN = {
     "battery_drain": "an unknown device opens thousands of connections",
     "malicious_command": "fake pairing, then an unscheduled change of the lower rate",
     "replay": "an old clinic command is re-sent, pretending to be the clinic",
+    "stealthy_drain": "a few connections a day, staying under a known alarm threshold",
 }
 
 

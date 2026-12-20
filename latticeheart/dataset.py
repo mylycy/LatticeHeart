@@ -74,12 +74,12 @@ def simulate_patient(patient: int, days: int, rng: random.Random, attack_rate: f
             world.air = Air()
             clinic_visit(world)
             observed += world.air.delivered.pdus
-        elif rng.random() < attack_rate:
+        elif not is_clinic and rng.random() < attack_rate:
             label = rng.choice(attack_types)
             rate_before = implant.lower_rate_bpm
             world.air = Air()
             result = ATTACKS[label](world)
-            applied = int(result.get("applied", result.get("bonded", label in ("battery_drain", "passive_recording"))))
+            applied = int(result.get("applied", result.get("bonded", label in ("battery_drain", "passive_recording", "stealthy_drain"))))
             if label == "malicious_command" and applied:
                 restore_rate_tomorrow = rate_before
             in_range = int(rng.random() < GUARDIAN_IN_RANGE_CHANCE)
