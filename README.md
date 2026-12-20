@@ -48,7 +48,7 @@ How it works:
 
 ## Example: one night, step by step
 
-`trace_one_night.py` follows a single telemetry reading from the implant to a future quantum attacker. All values below are **synthetic** (simulated patient, seed 7, day 21). The telemetry is the same on every run; keys and encrypted bytes change each time because they are random.
+`trace_one_night.py` follows a single telemetry reading from the implant to a future quantum attacker. All values below are **synthetic** (simulated patient, seed 7, day 4). The telemetry is the same on every run; keys and encrypted bytes change each time because they are random.
 
 1. **`telemetry.py`** creates the day's reading.
 2. **`to_bytes()`** packs it into a compact binary form.
@@ -59,31 +59,31 @@ How it works:
 ```
 $ python trace_one_night.py
 STEP 1 - telemetry.py: what the implant measured today
-  day 21 | battery 99.23% | heart rate avg 70 (min 57, max 130) bpm | pacing 11% | lead impedance 614 ohms
-  episode: HIGH_VENTRICULAR_RATE for 2199 s, peak 177 bpm
+  day 4 | battery 100.0% | heart rate avg 75 (min 61, max 106) bpm | pacing 12% | lead impedance 591 ohms
+  episode: ATRIAL_TACHYCARDIA for 1196 s, peak 183 bpm
 
-STEP 2 - to_bytes(): the same reading packed into 17 bytes
-  15 00 c3 26 46 39 82 0b 66 02 01 04 97 08 00 00 b1
+STEP 2 - to_bytes(): the same reading packed into 18 bytes
+  04 00 10 27 4b 3d 6a 0c 32 4f 02 01 02 ac 04 00 00 b7
 
 STEP 3 + 4 - protocol.py: what went over the air (what a recorder captures)
   [pairing] Pairing Request    Reader/App   7 B clear      01 03 00 09 10 07 07
   [pairing] Pairing Response   Implant      7 B clear      02 03 00 09 10 07 07
-  [pairing] Public Key         Reader/App  64 B clear      13 f9 a4 80 cb 87 ca 60 68 bb 6e 01 68 49 c3 10 87 e8 6a bd c2 0a cc e3 ...
-  [pairing] Public Key         Implant     64 B clear      34 26 51 04 25 ee d5 c9 04 f3 0c b6 e7 d1 03 94 a0 64 2c 04 35 4f 1d 8a ...
-  [pairing] Pairing Confirm    Implant     16 B clear      6f 3a e4 76 e4 da d7 07 3c af 1c 9d 8c 37 7f d4
-  [pairing] Pairing Random     Reader/App  16 B clear      c8 89 16 17 ce 1b 98 91 26 5a 06 b4 b2 0c c5 a8
-  [pairing] Pairing Random     Implant     16 B clear      80 e8 5b b3 6b b3 b3 ce c9 38 b5 3d ae 42 0b 07
-  [pairing] DHKey Check        Reader/App  16 B clear      69 b6 85 2e 5b af d9 a9 f5 25 42 15 27 c2 5f 44
-  [pairing] DHKey Check        Implant     16 B clear      c5 0a 52 2a a4 43 bb d8 a2 5b aa 8d 9a a8 9b b8
-  [pairing] Key Distribution   Implant     49 B ENCRYPTED  d6 fb d6 a4 3a a6 ce d4 b8 97 55 ee 07 2f 6f 26 66 06 ce 6a c8 ca a5 2e ...
-  [night 1] LL_ENC_REQ         Reader/App  12 B clear      60 1e dc 68 6c 5e 1b 54 cb e1 92 6f
-  [night 1] LL_ENC_RSP         Implant     12 B clear      cd 7e f8 f5 40 04 c0 3c 12 ca 7a 7d
-  [night 1] Data               Implant     34 B ENCRYPTED  b7 67 66 64 b6 68 fe c3 fb 54 80 59 af 3f 56 0a 38 95 b2 fb bc 75 7c 9e ...
+  [pairing] Public Key         Reader/App  64 B clear      b9 a9 aa 96 62 44 3e 82 e3 27 6f 67 f1 bb cb 0b 15 be da 62 49 7c 9e 37 ...
+  [pairing] Public Key         Implant     64 B clear      ee 00 59 fa 2d ab c0 00 67 63 12 33 e1 f2 de 62 63 63 3c 86 93 55 87 70 ...
+  [pairing] Pairing Confirm    Implant     16 B clear      d1 ed 12 a5 f5 24 5b 4a f5 da ef 13 e5 76 c9 4f
+  [pairing] Pairing Random     Reader/App  16 B clear      fa 49 fa e8 2d 6d 6b 5e fe 5b 87 eb 45 a0 f8 b0
+  [pairing] Pairing Random     Implant     16 B clear      01 4d a5 59 e1 31 4a 20 72 8f a0 1d 83 56 34 20
+  [pairing] DHKey Check        Reader/App  16 B clear      fb d8 f4 21 63 a2 4f c8 fc 59 da fa ad be a6 ed
+  [pairing] DHKey Check        Implant     16 B clear      a4 90 94 20 43 68 8e 3e 1b 95 1a 1a 99 e6 8c ac
+  [pairing] Key Distribution   Implant     49 B ENCRYPTED  f6 cb a6 ad 99 31 53 6a b6 7f 8b a1 b3 cb 41 c1 fb 73 f4 94 a6 21 f9 f8 ...
+  [night 1] LL_ENC_REQ         Reader/App  12 B clear      a0 c0 2a 39 ad 95 83 44 f7 64 06 24
+  [night 1] LL_ENC_RSP         Implant     12 B clear      08 19 90 44 b5 8d 05 21 a8 10 c7 94
+  [night 1] Data               Implant     35 B ENCRYPTED  a7 72 5e 81 6d 6d 69 15 e1 2a da 1a 09 13 27 3a 58 65 9a 71 c3 26 ab 90 ...
   -> the telemetry is inside the last 'Data' packet: unreadable without the key.
 
 STEP 5 - years later: attacker + quantum computer, using only the recording
   rebuilt the key (LTK): True
-  decrypted: battery 99.23%, heart rate avg 70 bpm, episodes ['HIGH_VENTRICULAR_RATE']
+  decrypted: battery 100.0%, heart rate avg 75 bpm, episodes ['ATRIAL_TACHYCARDIA']
   identical to what the implant sent: True
 ```
 
@@ -110,24 +110,24 @@ STEP 1 - clinic: Guardian pairs with the implant, shield ON
 STEP 2 - each night: shield ON -> implant sends telemetry -> shield OFF
   [night 1] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
   [night 1] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 1] Data               Implant    28 B ENCRYPTED -> JAMMED (spy got nothing)
+  [night 1] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
   [night 2] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
   [night 2] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 2] Data               Implant    34 B ENCRYPTED -> JAMMED (spy got nothing)
+  [night 2] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
   [night 3] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
   [night 3] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 3] Data               Implant    28 B ENCRYPTED -> JAMMED (spy got nothing)
+  [night 3] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
   The Guardian received every packet (it holds the LTK) and decrypted the telemetry.
 
 STEP 3 - the Guardian seals each reading with ML-KEM-768 (only the hospital can open it)
-  night 1: sealed packet of 1127 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
-  night 2: sealed packet of 1133 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
-  night 3: sealed packet of 1127 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
+  night 1: sealed packet of 1128 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
+  night 2: sealed packet of 1128 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
+  night 3: sealed packet of 1128 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
 
 STEP 4 - the phone only carries the packets; the hospital opens them
   day 1: battery 100.0%, heart rate 67 bpm (min 58, max 108), pacing 18%, episodes: none
-  day 2: battery 100.0%, heart rate 69 bpm (min 58, max 101), pacing 17%, episodes: HIGH_VENTRICULAR_RATE 1722s peak 138bpm
-  day 3: battery 99.65%, heart rate 75 bpm (min 64, max 125), pacing 19%, episodes: none
+  day 2: battery 99.77%, heart rate 67 bpm (min 53, max 110), pacing 10%, episodes: none
+  day 3: battery 99.87%, heart rate 75 bpm (min 66, max 135), pacing 12%, episodes: none
   identical to what the implant measured: True
 
 STEP 5 - years later: quantum attacker with everything it recorded

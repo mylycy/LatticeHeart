@@ -107,7 +107,7 @@ def print_trace(result: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seed", type=int, default=7, help="which simulated patient (default 7)")
-    parser.add_argument("--day", type=int, default=21, help="which day since implant (default 21)")
+    parser.add_argument("--day", type=int, default=4, help="which day since implant (default 4)")
     parser.add_argument("--json", metavar="FILE", help="also save the full trace as JSON")
     args = parser.parse_args()
 
