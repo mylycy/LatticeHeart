@@ -42,11 +42,12 @@ class DailyTelemetry:
     heart_rate_min_bpm: int
     heart_rate_max_bpm: int
     pacing_percent: int           # share of beats the pacemaker had to trigger
+    lower_rate_bpm: int           # setting: the pacemaker never lets the heart go below this
     lead_impedance_ohms: int
     episodes: list[Episode] = field(default_factory=list)
 
     # Binary layout: header + one record per episode (little-endian).
-    _HEADER = struct.Struct("<HHBBBBHB")   # 11 bytes
+    _HEADER = struct.Struct("<HHBBBBBHB")  # 12 bytes
     _EPISODE = struct.Struct("<BIB")        # 6 bytes each
 
     def to_bytes(self) -> bytes:
@@ -58,6 +59,7 @@ class DailyTelemetry:
             self.heart_rate_min_bpm,
             self.heart_rate_max_bpm,
             self.pacing_percent,
+            self.lower_rate_bpm,
             self.lead_impedance_ohms,
             len(self.episodes),
         )
@@ -68,14 +70,14 @@ class DailyTelemetry:
     @classmethod
     def from_bytes(cls, data: bytes) -> "DailyTelemetry":
         """Reads back what to_bytes produced (used by the attacker after decrypting)."""
-        day, battery, hr_avg, hr_min, hr_max, pacing, impedance, count = cls._HEADER.unpack_from(data)
+        day, battery, hr_avg, hr_min, hr_max, pacing, lower_rate, impedance, count = cls._HEADER.unpack_from(data)
         episodes = []
         offset = cls._HEADER.size
         for _ in range(count):
             ep_type, duration, max_hr = cls._EPISODE.unpack_from(data, offset)
             episodes.append(Episode(EpisodeType(ep_type), duration, max_hr))
             offset += cls._EPISODE.size
-        return cls(day, battery / 100, hr_avg, hr_min, hr_max, pacing, impedance, episodes)
+        return cls(day, battery / 100, hr_avg, hr_min, hr_max, pacing, lower_rate, impedance, episodes)
 
     def to_dict(self) -> dict:
         """Plain dictionary, handy for reports and JSON."""
@@ -101,10 +103,26 @@ class TelemetryGenerator:
         self.base_pacing = self.rng.randint(5, 60)
         self.base_impedance = self.rng.randint(400, 800)
 
-    def day(self, day: int) -> DailyTelemetry:
+    def day(self, day: int, extra_drain_percent: float = 0.0, lower_rate_bpm: int = 50) -> DailyTelemetry:
+        """
+        One day of telemetry.
+
+        `extra_drain_percent`: battery already lost to extra radio activity
+        (for example a battery-drain attack). `lower_rate_bpm`: the current
+        setting; if it is above the patient's own rhythm, the pacemaker takes
+        over and paces almost every beat.
+        """
         rng = self.rng
-        battery = min(100.0, max(0.0, 100.0 * (1 - day / self.BATTERY_LIFE_DAYS) + rng.uniform(-0.3, 0.3)))
+        battery = 100.0 * (1 - day / self.BATTERY_LIFE_DAYS) - extra_drain_percent + rng.uniform(-0.3, 0.3)
+        battery = min(100.0, max(0.0, battery))
         avg = self.resting_rate + rng.randint(-4, 6)
+        minimum = avg - rng.randint(8, 15)
+        maximum = avg + rng.randint(30, 60)
+        pacing = min(100, max(0, self.base_pacing + rng.randint(-5, 5)))
+        if minimum < lower_rate_bpm:  # the pacemaker keeps the heart at or above the lower rate
+            minimum = lower_rate_bpm
+            avg = max(avg, lower_rate_bpm + rng.randint(1, 4))
+            pacing = min(100, max(pacing, 100 - (self.resting_rate - lower_rate_bpm) * 4 + rng.randint(-3, 0)))
         episodes = []
         if rng.random() < self.EPISODE_CHANCE_PER_DAY:
             ep_type = rng.choice(list(EpisodeType))
@@ -113,9 +131,10 @@ class TelemetryGenerator:
             day=day,
             battery_percent=round(battery, 2),
             heart_rate_avg_bpm=avg,
-            heart_rate_min_bpm=avg - rng.randint(8, 15),
-            heart_rate_max_bpm=avg + rng.randint(30, 60),
-            pacing_percent=min(100, max(0, self.base_pacing + rng.randint(-5, 5))),
+            heart_rate_min_bpm=minimum,
+            heart_rate_max_bpm=maximum,
+            pacing_percent=pacing,
+            lower_rate_bpm=lower_rate_bpm,
             lead_impedance_ohms=self.base_impedance + rng.randint(-20, 20),
             episodes=episodes,
         )

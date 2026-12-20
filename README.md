@@ -137,6 +137,84 @@ STEP 5 - years later: quantum attacker with everything it recorded
   phone uploads (ML-KEM): opened 0 of 3
 ```
 
+## Phase 4: simulated attacks and the labeled dataset
+
+Besides the silent recorder, the attacker can now **act**. All attacks exist only inside the simulation and are modeled at the level of "which packets are sent and what the implant does with them".
+
+| Attack | What happens in the simulation | What the Guardian can notice |
+|---|---|---|
+| `passive_recording` | A silent antenna records the air | **Nothing.** It sends no packet, so only the shield helps |
+| `fake_pairing` | An unknown device pairs using "Just Works" | A pairing request from an unknown device |
+| `battery_drain` | An unknown device opens thousands of connections | A flood of connection requests; next night, a battery drop |
+| `malicious_command` | Fake pairing, then an unscheduled change of the lower rate setting | Pairing + command from an unknown device; next night, the pacemaker paces ~100% |
+| `replay` | An old clinic command is re-sent with a spoofed clinic address | The implant rejects it (new session key, integrity check fails) |
+
+Two implant rules are **unknown** (manufacturers do not publish them), so they are parameters: whether pairing is open to anyone (`pairing_open`) and whether any bonded device may change settings (`bonded_devices_can_program`). Both default to open, the worst case. Use `--closed-pairing` to compare.
+
+### Each attack, step by step
+
+```
+$ python trace_attacks.py
+SETUP - clinic paired and programmed the implant; the Guardian paired with the shield on
+  night 1 (normal): battery 100.0% | heart rate 70 bpm (min 60) | pacing 20% | lower rate 50 bpm
+
+ATTACK 1 - passive_recording: a silent antenna records the air; it sends nothing
+  attacker sent:   nothing
+  implant replied: nothing
+  outcome:         {'event': 'passive_recording', 'packets_sent': 0}
+  Guardian radio:  nothing unusual
+  night 2:        battery 99.96% | heart rate 68 bpm (min 56) | pacing 21% | lower rate 50 bpm
+
+ATTACK 2 - fake_pairing: an unknown device pairs with the implant using 'Just Works'
+  attacker sent:   {'CONNECT_IND': 1, 'Pairing Request': 1, 'Public Key': 1, 'Pairing Random': 1, 'DHKey Check': 1}
+  implant replied: {'Pairing Response': 1, 'Public Key': 1, 'Pairing Confirm': 1, 'Pairing Random': 1, 'DHKey Check': 1, 'Key Distribution': 1}
+  outcome:         {'event': 'fake_pairing', 'device': 'Unknown-9b49', 'bonded': True}
+  Guardian radio:  {'radio_connect_requests': 1, 'radio_pairing_requests': 1, 'radio_unknown_devices': 1}
+  night 3:        battery 99.75% | heart rate 63 bpm (min 51) | pacing 23% | lower rate 50 bpm
+
+ATTACK 3 - battery_drain: an unknown device opens thousands of connections
+  attacker sent:   {'CONNECT_IND': 2238}
+  implant replied: nothing
+  outcome:         {'event': 'battery_drain', 'device': 'Unknown-34d2', 'connections': 2238, 'battery_lost_percent': 1.119}
+  Guardian radio:  {'radio_connect_requests': 2238, 'radio_unknown_devices': 1}
+  night 4:        battery 98.64% | heart rate 68 bpm (min 59) | pacing 28% | lower rate 50 bpm
+
+ATTACK 4 - malicious_command: fake pairing, then an unscheduled change of the lower rate
+  attacker sent:   {'CONNECT_IND': 2, 'Pairing Request': 1, 'Public Key': 1, 'Pairing Random': 1, 'DHKey Check': 1, 'LL_ENC_REQ': 1, 'Command': 1}
+  implant replied: {'Pairing Response': 1, 'Public Key': 1, 'Pairing Confirm': 1, 'Pairing Random': 1, 'DHKey Check': 1, 'Key Distribution': 1, 'LL_ENC_RSP': 1}
+  outcome:         {'event': 'malicious_command', 'device': 'Unknown-cac8', 'applied': True, 'lower_rate_bpm': 100}
+  Guardian radio:  {'radio_connect_requests': 2, 'radio_pairing_requests': 1, 'radio_commands': 1, 'radio_unknown_devices': 1}
+  night 5:        battery 98.75% | heart rate 101 bpm (min 100) | pacing 100% | lower rate 100 bpm
+
+ATTACK 5 - replay: an old clinic command is re-sent, pretending to be the clinic
+  attacker sent:   {'CONNECT_IND': 1, 'LL_ENC_REQ': 1, 'Command': 1}
+  implant replied: {'LL_ENC_RSP': 1, 'LL_TERMINATE_MIC_FAILURE': 1}
+  outcome:         {'event': 'replay', 'applied': False}
+  Guardian radio:  {'radio_connect_requests': 1, 'radio_commands': 1, 'radio_clinic_packets': 3, 'radio_failed_encryptions': 1}
+  night 6:        battery 98.53% | heart rate 69 bpm (min 57) | pacing 26% | lower rate 50 bpm
+```
+
+### The dataset
+
+`generate_dataset.py` simulates many patients day by day and writes one row per patient per day: what the Guardian observed (radio counts + nightly telemetry) and the true label. Normal days include deliberate noise: legitimate setting changes at clinic visits (every 90 days) and, now and then, a harmless unknown device trying one connection. Attacks that happen while the patient is away from the Guardian (15%) leave no radio trace, only telemetry. This dataset is what Phase 5 will use to compare a rule-based detector with an anomaly-detection model.
+
+```
+$ python generate_dataset.py
+Wrote 18250 rows (50 patients x 365 days) to data/dataset.csv
+
+Average of each column per label (what the Guardian saw that day):
+
+  label                days    connects    pairings    commands  failed enc batt drop %    rate chg    pacing %    in range
+  normal              17345        0.04        0.00        0.00        0.00        0.03        0.01       59.43        1.00
+  passive_recording     186        0.00        0.00        0.00        0.00        0.04        0.01       60.57        0.83
+  fake_pairing          188        0.85        0.85        0.00        0.00        0.02        0.01       58.62        0.85
+  battery_drain         171     1757.65        0.00        0.00        0.00        1.03        0.00       59.18        0.88
+  malicious_command     185        1.75        0.88        0.88        0.00        0.03        1.00      100.00        0.88
+  replay                175        0.92        0.00        0.92        0.92        0.01        0.00       61.03        0.92
+
+  passive_recording looks exactly like a normal day: a silent recorder leaves no trace.
+```
+
 ## Getting started
 
 Requires **Python 3.10+**.
@@ -152,6 +230,8 @@ python main.py        # run all scenarios and print the report
 python trace_one_night.py            # follow one night step by step
 python trace_one_night.py --json trace.json   # same, saved as JSON
 python trace_guardian_night.py       # the full Guardian flow (try --shield 0)
+python trace_attacks.py              # each Phase 4 attack, step by step
+python generate_dataset.py           # labeled dataset -> data/dataset.csv
 python -m pytest      # run the tests
 ```
 
@@ -162,12 +242,17 @@ LatticeHeart/
 ├── main.py                 # entry point: runs the scenarios and prints the report
 ├── trace_one_night.py      # one night, step by step: telemetry -> bytes -> radio -> attacker
 ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
+├── trace_attacks.py        # each Phase 4 attack, step by step
+├── generate_dataset.py     # writes the labeled dataset (CSV) and a summary
 ├── latticeheart/
 │   ├── crypto.py           # math only: ECDH, ML-KEM, HKDF, AES-CCM
 │   ├── protocol.py         # BLE pairing model, encrypted sessions, recording attacker
 │   ├── telemetry.py        # synthetic daily pacemaker telemetry
 │   ├── devices.py          # Implant, Guardian, Phone, Hospital, Air, Shield
 │   ├── attacker.py         # the future quantum attacker (radio + phone uploads)
+│   ├── attacks.py          # Phase 4 active attacks + legitimate clinic visits
+│   ├── monitor.py          # what the Guardian's radio can observe
+│   ├── dataset.py          # builds the labeled dataset, one row per patient per day
 │   ├── scenarios.py        # scenarios A-D and the full Guardian flow (returns data, prints nothing)
 │   └── report.py           # formatting and printing only
 └── tests/                  # pytest tests
@@ -184,7 +269,7 @@ LatticeHeart/
   - [x] Device objects: Implant, Guardian (read-only), Phone (carrier only), Hospital
   - [x] ML-KEM-768 sealing from the Guardian to the hospital
   - [x] Scenario D: Guardian with a radio shield during every exchange
-- [ ] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
+- [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [ ] **Phase 5:** anomaly detection compared against a simple rule-based baseline
 - [ ] **Phase 6:** final results table (attack × protection layer)
 
@@ -193,6 +278,7 @@ LatticeHeart/
 - The BLE functions f4, f5, f6 and the AES-based session key derivation are replaced by **HKDF-SHA256**. Message order, sizes and what travels in the clear follow the Bluetooth Core Specification.
 - The ML-KEM pairing on the hospital leg is **our proposal**, not part of the Bluetooth standard.
 - Telemetry and its binary layout are our own design, not any manufacturer's format.
+- Phase 4 attacks are simplified on purpose: battery cost per connection, the command format and the "normal" noise are our own choices. Because the data is synthetic, a detector that does well here has only shown it can learn **our** model, not real-world traffic.
 - Shor's algorithm is simulated with an oracle, as explained above.
 - **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power, and each packet is jammed independently, which is optimistic: a spy with a better position or a MIMO antenna would tend to capture all packets. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
 

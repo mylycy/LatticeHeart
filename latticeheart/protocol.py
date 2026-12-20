@@ -273,3 +273,36 @@ def decrypt_session(transcript: Transcript, session: int, ltk: bytes,
     session_key = crypto.derive_session_key(ltk, enc_req[:SKD_BYTES] + enc_rsp[:SKD_BYTES])
     nonce, ciphertext = data[:crypto.AES_CCM_NONCE_BYTES], data[crypto.AES_CCM_NONCE_BYTES:]
     return crypto.decrypt_aes_ccm(session_key, nonce, ciphertext)
+
+
+# --- Commands and bare connections (used by Phase 4 attacks and clinic visits) ---
+
+CONNECT_IND_BYTES = 34        # BLE CONNECT_IND advertising-channel packet
+OPCODE_SET_LOWER_RATE = 0x01  # our own simplified command format: [opcode, value]
+
+
+def connect_request(transcript: Transcript, session: int, central: str, peripheral: str) -> None:
+    """A central asks the implant to open a connection (CONNECT_IND), in the clear."""
+    transcript.capture(PDU("Link", "CONNECT_IND", central, os.urandom(CONNECT_IND_BYTES), True, session))
+
+
+def start_encryption(transcript: Transcript, session: int, central: str, peripheral: str) -> None:
+    """LL_ENC_REQ / LL_ENC_RSP: both sides send fresh random session values (SKD + IV)."""
+    transcript.capture(PDU("Session", "LL_ENC_REQ", central, os.urandom(SKD_BYTES + IV_BYTES), True, session))
+    transcript.capture(PDU("Session", "LL_ENC_RSP", peripheral, os.urandom(SKD_BYTES + IV_BYTES), True, session))
+
+
+def session_key_for(transcript: Transcript, session: int, ltk: bytes, central: str, peripheral: str) -> bytes:
+    enc_req = transcript.find("LL_ENC_REQ", central, session).payload
+    enc_rsp = transcript.find("LL_ENC_RSP", peripheral, session).payload
+    return crypto.derive_session_key(ltk, enc_req[:SKD_BYTES] + enc_rsp[:SKD_BYTES])
+
+
+def send_command(transcript: Transcript, session: int, central: str, peripheral: str,
+                 ltk: bytes, command: bytes) -> PDU:
+    """A central sends one encrypted command to the implant. Returns the command packet."""
+    start_encryption(transcript, session, central, peripheral)
+    nonce, ciphertext = crypto.encrypt_aes_ccm(session_key_for(transcript, session, ltk, central, peripheral), command)
+    pdu = PDU("Session", "Command", central, nonce + ciphertext, False, session)
+    transcript.capture(pdu)
+    return pdu
