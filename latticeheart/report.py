@@ -61,7 +61,23 @@ def print_scenario_c(result: dict) -> None:
     print("\n  Breaking ONE pairing opens EVERY night recorded under it.")
 
 
-def print_conclusion(a: dict, b: dict, c: dict) -> None:
+def print_scenario_d(result: dict) -> None:
+    print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
+    print(f"  {result['trials']} simulated patients per row: clinic pairing + {result['nights']} nightly reads,")
+    print("  shield on during every exchange the Guardian starts. 0% = no shield.\n")
+    print(f"  {'shield effectiveness':>20} | {'pairings broken':>15} | {'nights read':>11}")
+    for row in result["rows"]:
+        print(f"  {row['shield_effectiveness']:>19.0%} | {row['pairings_broken_percent']:>14}% | {row['nights_read_percent']:>10}%")
+    print("""
+  "Effectiveness" = chance that one implant packet reaches the spy too damaged
+  to record. It is an ASSUMPTION standing in for distance, antennas and power;
+  a real shield's value is unknown and may be much lower (e.g. MIMO attackers).
+  Each packet is jammed independently, which is OPTIMISTIC: a spy with a
+  better position or antenna would tend to capture all packets, not a random
+  half. The shield only protects exchanges the Guardian starts.""")
+
+
+def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None) -> None:
     print(f"\n{LINE}\nCONCLUSION\n{LINE}")
     last = c["rows"][-1] if c["rows"] else None
     print(f"""
@@ -70,9 +86,13 @@ def print_conclusion(a: dict, b: dict, c: dict) -> None:
   Scenario B, hospital leg:     exposed = {b['outer_leg']['attack']['ltk_recovered']}""")
     if last:
         print(f"  Scenario C, {last['year']} years same key: {last['readings_exposed']} nights exposed")
+    if d:
+        for row in d["rows"]:
+            print(f"  Scenario D, shield {row['shield_effectiveness']:.0%}: "
+                  f"{row['pairings_broken_percent']}% pairings broken, {row['nights_read_percent']}% nights read")
     print("""
-  The Guardian protects the hospital leg. The implant leg still uses ECDH,
-  so it stays exposed: that is the structural limit this study measures.
-  Next step (Scenario D): can a radio shield during pairing hide enough of
-  the exchange to stop the attacker from rebuilding the key?
+  The Guardian protects the hospital leg with ML-KEM. The implant leg still
+  uses ECDH: only the shield can keep the recorder from getting what Shor
+  needs, and only if it is very effective. Whether a real shield can reach
+  that is the open question of this study.
 """)

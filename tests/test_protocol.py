@@ -3,7 +3,7 @@ from latticeheart.protocol import (
     AUTHREQ_SECURE_CONNECTIONS,
     QuantumOracle,
     Transcript,
-    attacker_decrypt_session,
+    decrypt_session,
     attacker_recover_ltk,
     encrypted_session,
     pair_with_ecdh,
@@ -39,7 +39,7 @@ def test_attacker_with_quantum_oracle_rebuilds_ltk_and_reads_data():
     encrypted_session(transcript, 1, "Reader", "Implant", ltk, b"secret telemetry")
     recovered = attacker_recover_ltk(transcript, oracle, "Reader", "Implant")
     assert recovered == ltk
-    assert attacker_decrypt_session(transcript, 1, recovered, "Reader", "Implant") == b"secret telemetry"
+    assert decrypt_session(transcript, 1, recovered, "Reader", "Implant") == b"secret telemetry"
 
 
 def test_attacker_without_implant_public_key_fails():

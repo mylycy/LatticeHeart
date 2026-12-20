@@ -258,9 +258,15 @@ def attacker_recover_ltk(transcript: Transcript, oracle: QuantumOracle,
     return _ltk_from_secret(dhkey, nonce_c, nonce_p, b"ble-ltk")
 
 
-def attacker_decrypt_session(transcript: Transcript, session: int, ltk: bytes,
-                             central: str, peripheral: str) -> bytes:
-    """Decrypts one recorded connection, given the LTK. Raises if the LTK is wrong."""
+def decrypt_session(transcript: Transcript, session: int, ltk: bytes,
+                    central: str, peripheral: str) -> bytes:
+    """
+    Decrypts one connection from a transcript, given the LTK.
+
+    Used by legitimate devices (the Guardian, with its own LTK) and by the
+    attacker (with a rebuilt LTK). Raises LookupError if a needed packet is
+    missing from the transcript, and an exception if the LTK is wrong.
+    """
     enc_req = transcript.find("LL_ENC_REQ", central, session).payload
     enc_rsp = transcript.find("LL_ENC_RSP", peripheral, session).payload
     data = transcript.find("Data", peripheral, session).payload

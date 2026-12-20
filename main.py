@@ -7,7 +7,12 @@ Usage:
     python main.py
 """
 from latticeheart import report
-from latticeheart.scenarios import scenario_a_today, scenario_b_guardian, scenario_c_years_same_key
+from latticeheart.scenarios import (
+    scenario_a_today,
+    scenario_b_guardian,
+    scenario_c_years_same_key,
+    scenario_d_shield,
+)
 
 
 def main() -> None:
@@ -24,7 +29,10 @@ def main() -> None:
     c = scenario_c_years_same_key(years=10)
     report.print_scenario_c(c)
 
-    report.print_conclusion(a, b, c)
+    d = scenario_d_shield()
+    report.print_scenario_d(d)
+
+    report.print_conclusion(a, b, c, d)
 
 
 if __name__ == "__main__":

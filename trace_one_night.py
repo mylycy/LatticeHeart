@@ -20,7 +20,7 @@ import json
 from latticeheart.protocol import (
     QuantumOracle,
     Transcript,
-    attacker_decrypt_session,
+    decrypt_session,
     attacker_recover_ltk,
     encrypted_session,
     pair_with_ecdh,
@@ -52,7 +52,7 @@ def trace(seed: int, day: int) -> dict:
 
     # Step 5: years later, the attacker uses only the recording.
     recovered_ltk = attacker_recover_ltk(transcript, oracle, CENTRAL, PERIPHERAL)
-    decrypted = attacker_decrypt_session(transcript, 1, recovered_ltk, CENTRAL, PERIPHERAL)
+    decrypted = decrypt_session(transcript, 1, recovered_ltk, CENTRAL, PERIPHERAL)
     stolen = DailyTelemetry.from_bytes(decrypted)
 
     return {

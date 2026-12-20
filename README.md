@@ -36,12 +36,15 @@ The open research question is the last radio hop: **the implant to Guardian link
 | **A: today** | Implant pairs directly with a reader/app (ECDH) | A future quantum attacker rebuilds the LTK and reads the telemetry |
 | **B: Guardian** | Implant to Guardian (ECDH) + Guardian to hospital (ML-KEM) | Hospital leg stays private; implant leg is still exposed |
 | **C: years under one key** | One pairing, then a telemetry read every night for 10 years | Breaking **one** pairing exposes **all 3,650 nights** |
+| **D: Guardian + radio shield** | 1,000 simulated patients per shield level; clinic pairing + 10 nights | 50% shield: ~24% of pairings broken; 90%: ~1%; 99%: none (see caveats) |
 
 How it works:
 
 - **Protocol model** (`protocol.py`): the three phases of BLE Secure Connections pairing, plus later encrypted connections, with real message order, sizes and clear/encrypted status.
 - **Synthetic telemetry** (`telemetry.py`): battery, heart rate, pacing percentage, lead impedance and arrhythmia episodes. These values are **made up** and do not come from any real patient or manufacturer.
-- **The attacker** only uses what was recorded over the air. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
+- **Devices** (`devices.py`): `Implant`, `Guardian`, `Phone` and `Hospital` are real objects with their own keys and rules. The Guardian is read-only (it has no way to send commands), keeps the implant's LTK, turns the shield on for every exchange it starts and seals each reading with ML-KEM-768. The phone only carries sealed packets.
+- **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam.
+- **The attacker** (`attacker.py`) only uses what was recorded over the air and from the phone's uploads. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
 
 ## Example: one night, step by step
 
@@ -84,6 +87,56 @@ STEP 5 - years later: attacker + quantum computer, using only the recording
   identical to what the implant sent: True
 ```
 
+## Example: the full Guardian flow
+
+`trace_guardian_night.py` runs the device objects end to end: clinic pairing with the shield on, three nights of shield on → read → shield off → seal → phone → hospital, then the quantum attacker. Synthetic data, shield effectiveness 90% (an assumption). Run it with `--shield 0` to compare with no shield.
+
+```
+$ python trace_guardian_night.py
+Shield effectiveness: 90%  (an assumption, see README)
+
+STEP 1 - clinic: Guardian pairs with the implant, shield ON
+  [pairing] Pairing Request    Guardian    7 B clear     -> recorded by spy
+  [pairing] Pairing Response   Implant     7 B clear     -> JAMMED (spy got nothing)
+  [pairing] Public Key         Guardian   64 B clear     -> recorded by spy
+  [pairing] Public Key         Implant    64 B clear     -> JAMMED (spy got nothing)
+  [pairing] Pairing Confirm    Implant    16 B clear     -> JAMMED (spy got nothing)
+  [pairing] Pairing Random     Guardian   16 B clear     -> recorded by spy
+  [pairing] Pairing Random     Implant    16 B clear     -> JAMMED (spy got nothing)
+  [pairing] DHKey Check        Guardian   16 B clear     -> recorded by spy
+  [pairing] DHKey Check        Implant    16 B clear     -> JAMMED (spy got nothing)
+  [pairing] Key Distribution   Implant    49 B ENCRYPTED -> JAMMED (spy got nothing)
+
+STEP 2 - each night: shield ON -> implant sends telemetry -> shield OFF
+  [night 1] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
+  [night 1] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
+  [night 1] Data               Implant    28 B ENCRYPTED -> JAMMED (spy got nothing)
+  [night 2] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
+  [night 2] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
+  [night 2] Data               Implant    34 B ENCRYPTED -> JAMMED (spy got nothing)
+  [night 3] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
+  [night 3] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
+  [night 3] Data               Implant    28 B ENCRYPTED -> JAMMED (spy got nothing)
+  The Guardian received every packet (it holds the LTK) and decrypted the telemetry.
+
+STEP 3 - the Guardian seals each reading with ML-KEM-768 (only the hospital can open it)
+  night 1: sealed packet of 1127 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
+  night 2: sealed packet of 1133 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
+  night 3: sealed packet of 1127 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
+
+STEP 4 - the phone only carries the packets; the hospital opens them
+  day 1: battery 100.0%, heart rate 67 bpm (min 58, max 108), pacing 18%, episodes: none
+  day 2: battery 100.0%, heart rate 69 bpm (min 58, max 101), pacing 17%, episodes: HIGH_VENTRICULAR_RATE 1722s peak 138bpm
+  day 3: battery 99.65%, heart rate 75 bpm (min 64, max 125), pacing 19%, episodes: none
+  identical to what the implant measured: True
+
+STEP 5 - years later: quantum attacker with everything it recorded
+  radio: 12 of 19 packets were jammed
+  radio: rebuilt the implant's LTK: False
+  radio: nights read: 0 of 3
+  phone uploads (ML-KEM): opened 0 of 3
+```
+
 ## Getting started
 
 Requires **Python 3.10+**.
@@ -98,6 +151,7 @@ pip install -r requirements.txt
 python main.py        # run all scenarios and print the report
 python trace_one_night.py            # follow one night step by step
 python trace_one_night.py --json trace.json   # same, saved as JSON
+python trace_guardian_night.py       # the full Guardian flow (try --shield 0)
 python -m pytest      # run the tests
 ```
 
@@ -107,11 +161,14 @@ python -m pytest      # run the tests
 LatticeHeart/
 ├── main.py                 # entry point: runs the scenarios and prints the report
 ├── trace_one_night.py      # one night, step by step: telemetry -> bytes -> radio -> attacker
+├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
 ├── latticeheart/
 │   ├── crypto.py           # math only: ECDH, ML-KEM, HKDF, AES-CCM
 │   ├── protocol.py         # BLE pairing model, encrypted sessions, recording attacker
 │   ├── telemetry.py        # synthetic daily pacemaker telemetry
-│   ├── scenarios.py        # scenarios A, B, C (returns data, prints nothing)
+│   ├── devices.py          # Implant, Guardian, Phone, Hospital, Air, Shield
+│   ├── attacker.py         # the future quantum attacker (radio + phone uploads)
+│   ├── scenarios.py        # scenarios A-D and the full Guardian flow (returns data, prints nothing)
 │   └── report.py           # formatting and printing only
 └── tests/                  # pytest tests
 ```
@@ -124,7 +181,9 @@ LatticeHeart/
   - [x] Secure Connections bit in Pairing Request/Response
   - [x] Synthetic implant telemetry
   - [x] Scenario C: years under the same LTK
-  - [ ] Scenario D: Guardian with a radio shield during pairing
+  - [x] Device objects: Implant, Guardian (read-only), Phone (carrier only), Hospital
+  - [x] ML-KEM-768 sealing from the Guardian to the hospital
+  - [x] Scenario D: Guardian with a radio shield during every exchange
 - [ ] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [ ] **Phase 5:** anomaly detection compared against a simple rule-based baseline
 - [ ] **Phase 6:** final results table (attack × protection layer)
@@ -135,6 +194,7 @@ LatticeHeart/
 - The ML-KEM pairing on the hospital leg is **our proposal**, not part of the Bluetooth standard.
 - Telemetry and its binary layout are our own design, not any manufacturer's format.
 - Shor's algorithm is simulated with an oracle, as explained above.
+- **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power, and each packet is jammed independently, which is optimistic: a spy with a better position or a MIMO antenna would tend to capture all packets. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
 
 ## Disclaimer
 
