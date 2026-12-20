@@ -1,0 +1,32 @@
+"""Tests for the printing layer: each function runs and prints the key facts."""
+from latticeheart.experiments import report
+from latticeheart.experiments.scenarios import (
+    scenario_a_today,
+    scenario_b_guardian,
+    scenario_c_years_same_key,
+    scenario_d_shield,
+)
+
+
+def test_every_report_prints_its_scenario(capsys):
+    """Runs small versions of A-D and checks the headline of each printed section."""
+    a, b = scenario_a_today(seed=1), scenario_b_guardian(seed=1)
+    c = scenario_c_years_same_key(years=1, checkpoints=(1,), seed=1)
+    d = scenario_d_shield(levels=(0.0, 1.0), trials=5, nights=2)
+    report.print_scenario_a(a)
+    report.print_scenario_b(b)
+    report.print_scenario_c(c)
+    report.print_scenario_d(d)
+    report.print_conclusion(a, b, c, d)
+    out = capsys.readouterr().out
+    for text in ("SCENARIO A", "SCENARIO B", "SCENARIO C", "SCENARIO D", "CONCLUSION",
+                 "rebuilt the key", "could NOT rebuild the key", "365", "ASSUMPTION"):
+        assert text in out
+
+
+def test_conclusion_works_without_scenario_d(capsys):
+    """Scenario D is optional in the conclusion."""
+    a, b = scenario_a_today(seed=2), scenario_b_guardian(seed=2)
+    c = scenario_c_years_same_key(years=1, checkpoints=(1,), seed=2)
+    report.print_conclusion(a, b, c)
+    assert "Scenario D" not in capsys.readouterr().out

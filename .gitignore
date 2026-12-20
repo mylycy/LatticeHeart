@@ -6,3 +6,4 @@ venv/
 .vscode/
 .idea/
 data/
+*.egg-info/

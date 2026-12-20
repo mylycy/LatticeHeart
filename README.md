@@ -40,15 +40,15 @@ The open research question is the last radio hop: **the implant to Guardian link
 
 How it works:
 
-- **Protocol model** (`protocol.py`): the three phases of BLE Secure Connections pairing, plus later encrypted connections, with real message order, sizes and clear/encrypted status.
-- **Synthetic telemetry** (`telemetry.py`): battery, heart rate, pacing percentage, lead impedance and arrhythmia episodes. These values are **made up** and do not come from any real patient or manufacturer.
-- **Devices** (`devices.py`): `Implant`, `Guardian`, `Phone` and `Hospital` are real objects with their own keys and rules. The Guardian is read-only (it has no way to send commands), keeps the implant's LTK, turns the shield on for every exchange it starts and seals each reading with ML-KEM-768. The phone only carries sealed packets.
+- **Protocol model** (`core/protocol.py`): the three phases of BLE Secure Connections pairing, plus later encrypted connections, with real message order, sizes and clear/encrypted status.
+- **Synthetic telemetry** (`core/telemetry.py`): battery, heart rate, pacing percentage, lead impedance and arrhythmia episodes. These values are **made up** and do not come from any real patient or manufacturer.
+- **Devices** (`latticeheart/devices/`): `Implant`, `Guardian`, `Phone` and `Hospital` are real objects with their own keys and rules. The Guardian is read-only (it has no way to send commands), keeps the implant's LTK, turns the shield on for every exchange it starts and seals each reading with ML-KEM-768. The phone only carries sealed packets.
 - **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam.
-- **The attacker** (`attacker.py`) only uses what was recorded over the air and from the phone's uploads. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
+- **The attacker** (`latticeheart/attacks/quantum_attacker.py`) only uses what was recorded over the air and from the phone's uploads. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
 
 ## Example: one night, step by step
 
-`trace_one_night.py` follows a single telemetry reading from the implant to a future quantum attacker. All values below are **synthetic** (simulated patient, seed 7, day 4). The telemetry is the same on every run; keys and encrypted bytes change each time because they are random.
+`scripts/trace_one_night.py` follows a single telemetry reading from the implant to a future quantum attacker. All values below are **synthetic** (simulated patient, seed 7, day 4). The telemetry is the same on every run; keys and encrypted bytes change each time because they are random.
 
 1. **`telemetry.py`** creates the day's reading.
 2. **`to_bytes()`** packs it into a compact binary form.
@@ -57,7 +57,7 @@ How it works:
 5. The **attacker** uses only that recording plus the `QuantumOracle` to rebuild the key and decrypt the night.
 
 ```
-$ python trace_one_night.py
+$ python scripts/trace_one_night.py
 STEP 1 - telemetry.py: what the implant measured today
   day 4 | battery 100.0% | heart rate avg 75 (min 61, max 106) bpm | pacing 12% | lead impedance 591 ohms
   episode: ATRIAL_TACHYCARDIA for 1196 s, peak 183 bpm
@@ -89,10 +89,10 @@ STEP 5 - years later: attacker + quantum computer, using only the recording
 
 ## Example: the full Guardian flow
 
-`trace_guardian_night.py` runs the device objects end to end: clinic pairing with the shield on, three nights of shield on → read → shield off → seal → phone → hospital, then the quantum attacker. Synthetic data, shield effectiveness 90% (an assumption). Run it with `--shield 0` to compare with no shield.
+`scripts/trace_guardian_night.py` runs the device objects end to end: clinic pairing with the shield on, three nights of shield on → read → shield off → seal → phone → hospital, then the quantum attacker. Synthetic data, shield effectiveness 90% (an assumption). Run it with `--shield 0` to compare with no shield.
 
 ```
-$ python trace_guardian_night.py
+$ python scripts/trace_guardian_night.py
 Shield effectiveness: 90%  (an assumption, see README)
 
 STEP 1 - clinic: Guardian pairs with the implant, shield ON
@@ -155,7 +155,7 @@ Two implant rules are **unknown** (manufacturers do not publish them), so they a
 ### Each attack, step by step
 
 ```
-$ python trace_attacks.py
+$ python scripts/trace_attacks.py
 SETUP - clinic paired and programmed the implant; the Guardian paired with the shield on
   night 1 (normal): battery 100.0% | heart rate 70 bpm (min 60) | pacing 20% | lower rate 50 bpm
 
@@ -204,10 +204,10 @@ ATTACK 6 - stealthy_drain: a few connections a day, staying under a known alarm 
 
 ### The dataset
 
-`generate_dataset.py` simulates many patients day by day and writes one row per patient per day: what the Guardian observed (radio counts + nightly telemetry) and the true label. Normal days include deliberate noise: legitimate setting changes at clinic visits (every 90 days) and, now and then, a harmless unknown device trying one connection. Attacks that happen while the patient is away from the Guardian (15%) leave no radio trace, only telemetry. Phase 5 uses this dataset to compare a rule-based detector with an anomaly-detection model.
+`scripts/generate_dataset.py` simulates many patients day by day and writes one row per patient per day: what the Guardian observed (radio counts + nightly telemetry) and the true label. Normal days include deliberate noise: legitimate setting changes at clinic visits (every 90 days) and, now and then, a harmless unknown device trying one connection. Attacks that happen while the patient is away from the Guardian (15%) leave no radio trace, only telemetry. Phase 5 uses this dataset to compare a rule-based detector with an anomaly-detection model.
 
 ```
-$ python generate_dataset.py
+$ python scripts/generate_dataset.py
 Wrote 18250 rows (50 patients x 365 days) to data/dataset.csv
 
 Average of each column per label (what the Guardian saw that day):
@@ -226,7 +226,7 @@ Average of each column per label (what the Guardian saw that day):
 
 ## Phase 5: rules vs AI
 
-`run_detection.py` compares three detectors on the same test days (patients 26-50, days 61-365). Patients 1-25 train the global model; each test patient's days 1-60 are their personal baseline.
+`scripts/run_detection.py` compares three detectors on the same test days (patients 26-50, days 61-365). Patients 1-25 train the global model; each test patient's days 1-60 are their personal baseline.
 
 | Detector | How it works | Size |
 |---|---|---|
@@ -237,7 +237,7 @@ Average of each column per label (what the Guardian saw that day):
 All three stay quiet on clinic days ("clinic mode").
 
 ```
-$ python run_detection.py
+$ python scripts/run_detection.py
 STEP 1 - dataset: 18250 days (50 synthetic patients x 365 days)
 STEP 2 - split: patients 1-25 train the global model; patients 26-50 are tested
          on days 61-365 (7625 days). Days 1-60 are each test patient's baseline.
@@ -278,7 +278,7 @@ STEP 4 - does it fit on a small chip?
 
 ## Phase 6: the final table
 
-`final_table.py` runs every experiment and puts the results side by side. Each column adds one layer on top of the previous one. "Does it work?" depends only on the implant (open vs closed pairing), never on the Guardian, which is read-only. Shield effectiveness is **assumed** to be 90%; run `python final_table.py --shield 0.5` to see a weaker shield.
+`scripts/final_table.py` runs every experiment and puts the results side by side. Each column adds one layer on top of the previous one. "Does it work?" depends only on the implant (open vs closed pairing), never on the Guardian, which is read-only. Shield effectiveness is **assumed** to be 90%; run `python scripts/final_table.py --shield 0.5` to see a weaker shield.
 
 | Attack | Does it work? (open / closed pairing) | No Guardian (today) | Guardian: crypto only | + shield | + AI detector |
 |---|---|---|---|---|---|
@@ -314,45 +314,58 @@ git clone https://github.com/mylycy/LatticeHeart.git
 cd LatticeHeart
 python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt      # installs LatticeHeart itself + test tools
 
-python main.py        # run all scenarios and print the report
-python trace_one_night.py            # follow one night step by step
-python trace_one_night.py --json trace.json   # same, saved as JSON
-python trace_guardian_night.py       # the full Guardian flow (try --shield 0)
-python trace_attacks.py              # each Phase 4 attack, step by step
-python generate_dataset.py           # labeled dataset -> data/dataset.csv
-python run_detection.py              # Phase 5: rules vs AI
-python final_table.py                # Phase 6: the final table and the answer
-python -m pytest --cov=latticeheart  # tests with a coverage report
-python -m pytest      # run the tests
+python scripts/run_scenarios.py              # scenarios A-D and the conclusion
+python scripts/trace_one_night.py            # one night, step by step (--json trace.json to save)
+python scripts/trace_guardian_night.py       # the full Guardian flow (try --shield 0)
+python scripts/trace_attacks.py              # each Phase 4 attack, step by step
+python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
+python scripts/run_detection.py              # Phase 5: rules vs AI
+python scripts/final_table.py                # Phase 6: the final table and the answer
+
+python -m pytest                             # run the tests
+python -m pytest --cov=latticeheart          # tests with a coverage report
 ```
 
 ## Project structure
 
 ```
 LatticeHeart/
-├── main.py                 # entry point: runs the scenarios and prints the report
-├── trace_one_night.py      # one night, step by step: telemetry -> bytes -> radio -> attacker
-├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
-├── trace_attacks.py        # each Phase 4 attack, step by step
-├── generate_dataset.py     # writes the labeled dataset (CSV) and a summary
-├── run_detection.py        # Phase 5: compares rules, per-patient AI and a global model
-├── final_table.py          # Phase 6: final table (attack x protection layer) and the answer
-├── latticeheart/
-│   ├── crypto.py           # math only: ECDH, ML-KEM, HKDF, AES-CCM
-│   ├── protocol.py         # BLE pairing model, encrypted sessions, recording attacker
-│   ├── telemetry.py        # synthetic daily pacemaker telemetry
-│   ├── devices.py          # Implant, Guardian, Phone, Hospital, Air, Shield
-│   ├── attacker.py         # the future quantum attacker (radio + phone uploads)
-│   ├── attacks.py          # Phase 4 active attacks + legitimate clinic visits
-│   ├── monitor.py          # what the Guardian's radio can observe
-│   ├── dataset.py          # builds the labeled dataset, one row per patient per day
-│   ├── detection.py        # rule detector, per-patient baseline, Isolation Forest, evaluation
-│   ├── results.py          # Phase 6: runs every experiment for the final table
-│   ├── scenarios.py        # scenarios A-D and the full Guardian flow (returns data, prints nothing)
-│   └── report.py           # formatting and printing only
-└── tests/                  # 100 pytest tests, ~99% of the code covered
+├── README.md
+├── pyproject.toml              # package definition (pip install -e .)
+├── requirements.txt
+├── scripts/                    # what you run
+│   ├── run_scenarios.py        # scenarios A-D and the conclusion
+│   ├── trace_one_night.py      # one night: telemetry -> bytes -> radio -> attacker
+│   ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
+│   ├── trace_attacks.py        # each Phase 4 attack, step by step
+│   ├── generate_dataset.py     # labeled dataset (CSV) and a summary
+│   ├── run_detection.py        # Phase 5: rules vs per-patient AI vs global model
+│   └── final_table.py          # Phase 6: final table and the answer
+├── latticeheart/               # the simulator itself
+│   ├── core/                   # building blocks
+│   │   ├── crypto.py           #   math only: ECDH, ML-KEM, HKDF, AES-CCM, sealing
+│   │   ├── protocol.py         #   BLE pairing model, encrypted sessions, recording attacker's tools
+│   │   └── telemetry.py        #   synthetic daily pacemaker telemetry
+│   ├── devices/                # the characters, each with its own keys and rules
+│   │   ├── air.py              #   radio channel + spy's antenna, and the Shield
+│   │   ├── implant.py          #   the pacemaker, unchanged
+│   │   ├── guardian.py         #   read-only post-quantum bridge
+│   │   ├── phone.py            #   only carries sealed packets
+│   │   └── hospital.py         #   the only one who can open them
+│   ├── attacks/                # everyone who tries to hurt the patient
+│   │   ├── quantum_attacker.py #   "harvest now, decrypt later"
+│   │   └── active_attacks.py   #   Phase 4 attacks + legitimate clinic visits
+│   ├── detection/              # how the Guardian notices attacks
+│   │   ├── monitor.py          #   what the Guardian's radio observes
+│   │   ├── dataset.py          #   labeled dataset, one row per patient per day
+│   │   └── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
+│   └── experiments/            # research scenarios and results
+│       ├── scenarios.py        #   scenarios A-D and the full Guardian flow (returns data, prints nothing)
+│       ├── results.py          #   Phase 6: runs every experiment for the final table
+│       └── report.py           #   printing only
+└── tests/                      # 100 pytest tests (~99% coverage), same folders as latticeheart/
 ```
 
 ## Roadmap

@@ -1,0 +1,40 @@
+"""
+run_scenarios.py
+================
+Runs every scenario and prints the report.
+
+Usage:
+    python scripts/run_scenarios.py
+"""
+from latticeheart.experiments import report
+from latticeheart.experiments.scenarios import (
+    scenario_a_today,
+    scenario_b_guardian,
+    scenario_c_years_same_key,
+    scenario_d_shield,
+)
+
+
+def main() -> None:
+    """Runs scenarios A to D one after the other and prints each report."""
+    print("=" * 72)
+    print("LatticeHeart - BLE pacemaker pairing vs a future quantum attacker (simulation)")
+    print("=" * 72)
+
+    a = scenario_a_today()
+    report.print_scenario_a(a)
+
+    b = scenario_b_guardian()
+    report.print_scenario_b(b)
+
+    c = scenario_c_years_same_key(years=10)
+    report.print_scenario_c(c)
+
+    d = scenario_d_shield()
+    report.print_scenario_d(d)
+
+    report.print_conclusion(a, b, c, d)
+
+
+if __name__ == "__main__":
+    main()
