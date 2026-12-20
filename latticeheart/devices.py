@@ -55,6 +55,7 @@ class Shield:
     """
 
     def __init__(self, protects: str, effectiveness: float, rng: random.Random):
+        """Creates a shield that protects one device's packets with the given effectiveness (0 to 1)."""
         if not 0.0 <= effectiveness <= 1.0:
             raise ValueError("effectiveness must be between 0 and 1")
         self.protects = protects
@@ -64,13 +65,16 @@ class Shield:
         self.activations = 0
 
     def on(self) -> None:
+        """Turns the shield on and counts the activation."""
         self.active = True
         self.activations += 1
 
     def off(self) -> None:
+        """Turns the shield off."""
         self.active = False
 
     def blocks(self, pdu: PDU) -> bool:
+        """Decides, packet by packet, whether the spy loses this packet."""
         return self.active and pdu.sender == self.protects and self.rng.random() < self.effectiveness
 
 
@@ -85,6 +89,7 @@ class Air:
     """
 
     def __init__(self):
+        """Starts an empty channel with no shield."""
         self.delivered = Transcript()
         self.recorded = Transcript()
         self.jammed: list[PDU] = []
@@ -95,6 +100,7 @@ class Air:
         return self.delivered.find(name, sender, session)
 
     def capture(self, pdu: PDU) -> None:
+        """Sends one packet: devices always get it, the spy only if the shield did not jam it."""
         self.delivered.capture(pdu)
         if self.shield is not None and self.shield.blocks(pdu):
             self.jammed.append(pdu)
@@ -112,15 +118,19 @@ class Implant:
         If False, it only pairs in clinic mode (for example with a magnet or
         a programmer session at the clinic);
       - `bonded_devices_can_program`: any bonded device may change settings.
+        If False, only devices bonded in clinic mode (the clinic programmer)
+        may change settings.
     """
 
     BATTERY_COST_PER_CONNECTION = 0.0005  # % of battery per extra connection (simulated)
 
     def __init__(self, name: str = "Implant", seed: int | None = None,
                  pairing_open: bool = True, bonded_devices_can_program: bool = True):
+        """Creates the implant with its own simulated patient and the assumptions to test."""
         self.name = name
         self.telemetry = TelemetryGenerator(seed)
         self.bonds: dict[str, bytes] = {}  # who it is paired with -> LTK
+        self.programmers: set[str] = set()  # devices bonded in clinic mode
         self.pairing_open = pairing_open
         self.bonded_devices_can_program = bonded_devices_can_program
         self.lower_rate_bpm = 50
@@ -135,6 +145,8 @@ class Implant:
             raise PermissionError(f"{self.name} is not accepting new pairings")
         ltk = pair_with_ecdh(air, central, self.name, oracle)
         self.bonds[central] = ltk
+        if clinic_mode:
+            self.programmers.add(central)
         return ltk
 
     def accept_connection(self, air: Air, central: str, session: int) -> None:
@@ -148,7 +160,8 @@ class Implant:
         A wrong key (for example a replayed old packet) fails the integrity
         check: the implant drops the connection and nothing changes.
         """
-        if central not in self.bonds or not self.bonded_devices_can_program:
+        allowed = self.bonded_devices_can_program or central in self.programmers
+        if central not in self.bonds or not allowed:
             air.capture(PDU("Session", "LL_REJECT", self.name, b"\x06", True, session))
             return False
         key = session_key_for(air, session, self.bonds[central], central, self.name)
@@ -183,6 +196,7 @@ class Guardian:
     READ_ONLY = True
 
     def __init__(self, hospital_encapsulation_key: bytes, shield: Shield | None = None, name: str = "Guardian"):
+        """Creates the Guardian with the hospital's public ML-KEM key and an optional shield."""
         self.name = name
         self.hospital_key = hospital_encapsulation_key
         self.shield = shield
@@ -192,12 +206,14 @@ class Guardian:
         self.log: list[str] = []
 
     def _shield_on(self, air: Air) -> None:
+        """Puts the shield on the air and turns it on (if the Guardian has one)."""
         if self.shield is not None:
             air.shield = self.shield
             self.shield.on()
             self.log.append("shield ON")
 
     def _shield_off(self, air: Air) -> None:
+        """Turns the shield off (if the Guardian has one)."""
         if self.shield is not None:
             self.shield.off()
             self.log.append("shield OFF")
@@ -247,9 +263,11 @@ class Phone:
     uploaded: list[bytes] = field(default_factory=list)  # what an internet spy could record
 
     def carry(self, packet: bytes) -> None:
+        """Keeps a sealed packet until the next upload."""
         self.carried.append(packet)
 
     def upload_to(self, hospital: "Hospital") -> list[DailyTelemetry]:
+        """Hands every carried packet to the hospital and returns what the hospital read."""
         readings = []
         while self.carried:
             packet = self.carried.pop(0)
@@ -262,10 +280,12 @@ class Hospital:
     """Holds the only key that opens the Guardian's packets."""
 
     def __init__(self):
+        """Creates the hospital's ML-KEM key pair; the private part never leaves it."""
         self.encapsulation_key, self._decapsulation_key = crypto.ml_kem_768_keygen()
         self.inbox: list[DailyTelemetry] = []
 
     def receive(self, packet: bytes) -> DailyTelemetry:
+        """Opens one sealed packet and stores the reading."""
         reading = DailyTelemetry.from_bytes(crypto.open_sealed(self._decapsulation_key, packet))
         self.inbox.append(reading)
         return reading

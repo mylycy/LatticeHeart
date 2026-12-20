@@ -28,6 +28,7 @@ class EpisodeType(IntEnum):
 
 @dataclass
 class Episode:
+    """One arrhythmia episode: its type, how long it lasted and the highest heart rate."""
     type: EpisodeType
     duration_seconds: int
     max_heart_rate_bpm: int
@@ -98,6 +99,7 @@ class TelemetryGenerator:
     EPISODE_CHANCE_PER_DAY = 0.05    # roughly one episode every 20 days
 
     def __init__(self, seed: int | None = None):
+        """Creates a simulated patient with their own resting rate, pacing and impedance."""
         self.rng = random.Random(seed)
         self.resting_rate = self.rng.randint(60, 75)
         self.base_pacing = self.rng.randint(5, 60)
@@ -125,6 +127,7 @@ class TelemetryGenerator:
         if minimum < lower_rate_bpm:  # the pacemaker never lets the heart go below the lower rate
             minimum = lower_rate_bpm
             avg = max(avg, lower_rate_bpm + rng.randint(1, 4))
+            maximum = max(maximum, avg + 25)  # keep min <= avg <= max
         episodes = []
         if rng.random() < self.EPISODE_CHANCE_PER_DAY:
             ep_type = rng.choice(list(EpisodeType))

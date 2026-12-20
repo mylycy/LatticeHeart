@@ -68,17 +68,17 @@ STEP 2 - to_bytes(): the same reading packed into 18 bytes
 STEP 3 + 4 - protocol.py: what went over the air (what a recorder captures)
   [pairing] Pairing Request    Reader/App   7 B clear      01 03 00 09 10 07 07
   [pairing] Pairing Response   Implant      7 B clear      02 03 00 09 10 07 07
-  [pairing] Public Key         Reader/App  64 B clear      98 af da 3d 10 2e 86 7e 46 d1 12 de 2c 0d f4 d4 11 e9 6a 20 f3 1a 8c c8 ...
-  [pairing] Public Key         Implant     64 B clear      2e 9b 56 ad 70 d2 db 30 42 65 9a 9d 7b 62 05 7e b6 b3 f5 8a 16 dc 19 f6 ...
-  [pairing] Pairing Confirm    Implant     16 B clear      a6 f4 94 d1 f5 41 32 90 71 6c 4c b8 d4 51 2d fd
-  [pairing] Pairing Random     Reader/App  16 B clear      10 a9 d3 15 c3 17 33 99 f1 61 73 54 1c 8f ec 98
-  [pairing] Pairing Random     Implant     16 B clear      95 14 f7 d3 ba 11 4e 79 51 34 43 3e 77 be ec 01
-  [pairing] DHKey Check        Reader/App  16 B clear      56 6a 1d f3 da f0 ad 5a 83 02 85 4d a3 4b c0 24
-  [pairing] DHKey Check        Implant     16 B clear      34 1d 98 76 7c cf 39 a3 2e 78 e5 9d fa a9 95 0e
-  [pairing] Key Distribution   Implant     49 B ENCRYPTED  00 62 5f 47 c3 d2 00 61 32 bd 0a 6a 23 3d 28 bd bf f5 12 e4 37 d1 78 34 ...
-  [night 1] LL_ENC_REQ         Reader/App  12 B clear      5e 30 21 43 f2 df 49 5f 09 0f 20 d1
-  [night 1] LL_ENC_RSP         Implant     12 B clear      43 6b f9 28 ff 40 24 bb d4 97 4f 61
-  [night 1] Data               Implant     35 B ENCRYPTED  9b bf ed a2 d0 54 a8 2e e9 bf 32 68 49 0c c6 84 a7 f5 94 a3 8c 81 8d 4c ...
+  [pairing] Public Key         Reader/App  64 B clear      31 3e 11 f2 0d da d4 31 9a 5f a9 ba 82 34 eb 54 78 49 50 26 d7 c3 68 a6 ...
+  [pairing] Public Key         Implant     64 B clear      be b6 62 b4 83 0c 91 27 43 7c 9f 64 f7 36 b1 e0 3c 4d d0 4a c3 61 eb f9 ...
+  [pairing] Pairing Confirm    Implant     16 B clear      26 94 10 18 2a a6 b8 e2 7f d4 71 83 ef b2 a4 65
+  [pairing] Pairing Random     Reader/App  16 B clear      ae 53 a2 ea 1a 83 20 d9 1c 03 46 40 34 51 62 4f
+  [pairing] Pairing Random     Implant     16 B clear      fb e2 ac bb d8 38 1e 68 5b a6 d1 ac d0 58 4f ee
+  [pairing] DHKey Check        Reader/App  16 B clear      2d 7c dc a9 01 52 f6 2e 75 3a 1d 16 fb 70 ae 2a
+  [pairing] DHKey Check        Implant     16 B clear      3c b7 fd aa 2b f1 1d ab c3 d6 84 eb 95 eb 05 65
+  [pairing] Key Distribution   Implant     49 B ENCRYPTED  66 e2 d4 8f 19 8a 70 3f 1e d9 33 ef 5e ba 0e f6 78 aa fd 46 91 4c 74 3c ...
+  [night 1] LL_ENC_REQ         Reader/App  12 B clear      94 3a 5b c7 33 b3 44 ea d1 53 44 7f
+  [night 1] LL_ENC_RSP         Implant     12 B clear      f2 c7 1c 79 40 95 bc 8a 62 92 c7 96
+  [night 1] Data               Implant     35 B ENCRYPTED  09 bc 59 17 2c 38 10 97 98 79 79 67 19 2c e3 11 cd d6 b5 f8 35 3c 29 f4 ...
   -> the telemetry is inside the last 'Data' packet: unreadable without the key.
 
 STEP 5 - years later: attacker + quantum computer, using only the recording
@@ -232,7 +232,7 @@ Average of each column per label (what the Guardian saw that day):
 |---|---|---|
 | **Rules (MedMon-style)** | Six hand-written rules: unknown pairing, 20+ connections, command outside the clinic, failed encryption, setting changed outside the clinic, battery drop > 0.8% | 6 thresholds |
 | **Per-patient baseline (AI)** | Learns each patient's median and spread for 12 columns, alerts when a day is more than 6 spreads away. Frozen after learning, except heart rate and pacing, which it re-learns for 14 days after each clinic visit | 24 numbers |
-| **Global Isolation Forest (AI)** | scikit-learn model trained once on normal days from other patients | ~160 KB |
+| **Global Isolation Forest (AI)** | scikit-learn model trained once on normal days from other patients | ~230 KB |
 
 All three stay quiet on clinic days ("clinic mode").
 
@@ -245,14 +245,14 @@ STEP 2 - split: patients 1-25 train the global model; patients 26-50 are tested
 STEP 3 - share of days with an alert (higher is better for attacks, lower for normal days)
 
                                 Rules (MedMon-style)     Per-patient baseline (AI)  Global Isolation Forest (AI)
-  normal                                        0.0%                          0.0%                          0.0%
+  normal                                        0.0%                          0.0%                          2.1%
   passive_recording                             0.0%                          0.0%                          0.0%
-  fake_pairing                                 80.3%                         80.3%                          0.0%
-  battery_drain                                95.2%                         91.9%                         40.3%
+  fake_pairing                                 80.3%                         80.3%                         42.4%
+  battery_drain                                95.2%                         91.9%                         75.8%
   malicious_command                           100.0%                        100.0%                         88.2%
-  replay                                       93.8%                         93.8%                          2.1%
-  stealthy_drain                                0.0%                         72.6%                          0.0%
-  false alarms/year                              0.0                           0.0                           0.0
+  replay                                       93.8%                         93.8%                          0.0%
+  stealthy_drain                                0.0%                         72.6%                         54.8%
+  false alarms/year                              0.0                           0.0                           7.6
 
   Attacks that happened AWAY from the Guardian (only the nightly telemetry can show them):
   fake_pairing                                  0.0%                          0.0%                          0.0%
@@ -263,16 +263,16 @@ STEP 3 - share of days with an alert (higher is better for attacks, lower for no
 
 STEP 4 - does it fit on a small chip?
 
-  Rules (MedMon-style)           model size ~      24 bytes   time per day ~    1.0 microseconds (laptop)
+  Rules (MedMon-style)           model size ~      24 bytes   time per day ~    0.9 microseconds (laptop)
   Per-patient baseline (AI)      model size ~      96 bytes   time per day ~    1.7 microseconds (laptop)
-  Global Isolation Forest (AI)   model size ~ 156,896 bytes   time per day ~    5.0 microseconds (laptop)
+  Global Isolation Forest (AI)   model size ~ 227,680 bytes   time per day ~    5.3 microseconds (laptop)
 ```
 
 **What this shows (and what it does not):**
 
 - On the attacks we already knew, **simple rules are as good as the AI** or better. For example, they catch battery drains while the patient is away from the Guardian more often, because a fixed "battery dropped > 0.8%" is sharper than a learned spread.
 - The per-patient AI catches the **`stealthy_drain`** that the rules miss completely, because the attacker stayed just under the rules' threshold. That is the real argument for learning each patient's normal: rules are public and fixed, so they can be dodged. A careful attacker could also stay under the AI's threshold, so the advantage is real but limited.
-- A **global** model, not personalized, does poorly and is far bigger. Personalization matters more than model complexity.
+- A **global** model, not personalized, catches less, raises about 8 false alarms per patient-year and is thousands of times bigger. Personalization matters more than model complexity.
 - **Zero false alarms is a property of our synthetic data**, not a result about real patients. Real days are messier.
 - Nothing detects the **passive recorder**: only the shield works against it.
 
@@ -283,7 +283,7 @@ STEP 4 - does it fit on a small chip?
 | Attack | Does it work? (open / closed pairing) | No Guardian (today) | Guardian: crypto only | + shield | + AI detector |
 |---|---|---|---|---|---|
 | Silent quantum recorder (radio) | always (it only listens) | 100% of nights read | 100% of nights read | 0% of nights read (1.2% of pairings broken) | 0% of nights read (not seen) |
-| Recorded phone uploads | always (it only listens) | exposed (assumed: today's apps use classical TLS) | 0% opened | 0% opened | 0% opened |
+| Recorded phone uploads | always (it only listens) | exposed (assumed: today's apps use classical TLS) | 0% opened (ML-KEM assumed safe from Shor) | 0% opened (ML-KEM assumed safe from Shor) | 0% opened (ML-KEM assumed safe from Shor) |
 | Fake pairing | 100% / 0% | not seen | not seen | not seen | seen 80.3% (rules: 80.3%) |
 | Battery drain | 100% / 100% | not seen | not seen | not seen | seen 91.9% (rules: 95.2%) |
 | Malicious command | 100% / 0% | not seen | not seen | not seen | seen 100% (rules: 100%) |
@@ -324,6 +324,7 @@ python trace_attacks.py              # each Phase 4 attack, step by step
 python generate_dataset.py           # labeled dataset -> data/dataset.csv
 python run_detection.py              # Phase 5: rules vs AI
 python final_table.py                # Phase 6: the final table and the answer
+python -m pytest --cov=latticeheart  # tests with a coverage report
 python -m pytest      # run the tests
 ```
 
@@ -351,7 +352,7 @@ LatticeHeart/
 │   ├── results.py          # Phase 6: runs every experiment for the final table
 │   ├── scenarios.py        # scenarios A-D and the full Guardian flow (returns data, prints nothing)
 │   └── report.py           # formatting and printing only
-└── tests/                  # pytest tests
+└── tests/                  # 100 pytest tests, ~99% of the code covered
 ```
 
 ## Roadmap

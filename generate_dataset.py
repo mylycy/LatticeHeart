@@ -29,6 +29,7 @@ SUMMARY_COLUMNS = [
 
 
 def main() -> None:
+    """Reads the options, builds the dataset, saves the CSV and prints a summary per label."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--patients", type=int, default=50)
     parser.add_argument("--days", type=int, default=365)

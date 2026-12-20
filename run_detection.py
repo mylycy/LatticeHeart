@@ -40,6 +40,7 @@ def first_examples(decisions: list) -> dict:
 
 
 def main() -> None:
+    """Reads the options, compares the three detectors and prints every step."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--patients", type=int, default=50)
     parser.add_argument("--days", type=int, default=365)
@@ -68,15 +69,18 @@ def main() -> None:
             e = results[n].get(label)
             cells.append(f"{e['percent']:>29}%" if e else f"{'-':>30}")
         print(f"  {label:20}" + "".join(cells))
-    print(f"  {'false alarms/year':20}" + "".join(f"{results[n]['normal']['false_alarms_per_patient_year']:>30}" for n in names))
+    print(f"  {'false alarms/year':20}" + "".join(
+        f"{results[n].get('normal', {}).get('false_alarms_per_patient_year', '-'):>30}" for n in names))
 
     print("\n  Attacks that happened AWAY from the Guardian (only the nightly telemetry can show them):")
     for label in ATTACKS:
         if label == "passive_recording":
             continue
-        print(f"  {label:20}" + "".join(
-            f"{(str(results[n][label]['away_from_guardian']) + '%') if results[n][label]['away_from_guardian'] is not None else '-':>30}"
-            for n in names))
+        cells = []
+        for n in names:
+            away = results[n].get(label, {}).get("away_from_guardian")
+            cells.append(f"{away:>29}%" if away is not None else f"{'-':>30}")
+        print(f"  {label:20}" + "".join(cells))
 
     print("\nSTEP 4 - does it fit on a small chip?\n")
     for n in names:

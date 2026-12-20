@@ -21,6 +21,7 @@ from latticeheart.scenarios import guardian_full_night
 
 
 def describe(pdu, jammed_ids) -> str:
+    """Formats one radio packet and says whether the spy recorded it or the shield jammed it."""
     state = "clear    " if pdu.in_the_clear else "ENCRYPTED"
     fate = "JAMMED (spy got nothing)" if id(pdu) in jammed_ids else "recorded by spy"
     where = "pairing" if pdu.session == 0 else f"night {pdu.session}"
@@ -28,6 +29,7 @@ def describe(pdu, jammed_ids) -> str:
 
 
 def summary(reading) -> str:
+    """Formats one day of telemetry as a short line of text."""
     r = reading.to_dict()
     eps = ", ".join(f"{e['type']} {e['duration_seconds']}s peak {e['max_heart_rate_bpm']}bpm" for e in r["episodes"])
     return (f"day {r['day']}: battery {r['battery_percent']}%, heart rate {r['heart_rate_avg_bpm']} bpm "
@@ -36,6 +38,7 @@ def summary(reading) -> str:
 
 
 def main() -> None:
+    """Reads the options, runs the full Guardian flow and prints every step."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shield", type=float, default=0.9, help="shield effectiveness 0..1 (default 0.9)")
     parser.add_argument("--days", type=int, default=3, help="number of nights (default 3)")

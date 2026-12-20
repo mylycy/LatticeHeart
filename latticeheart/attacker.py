@@ -12,12 +12,14 @@ to read everything it stored. It never gets anything except the recordings.
 """
 from dataclasses import dataclass, field
 
+from latticeheart import crypto
 from latticeheart.protocol import QuantumOracle, Transcript, attacker_recover_ltk, decrypt_session
 from latticeheart.telemetry import DailyTelemetry
 
 
 @dataclass
 class AttackReport:
+    """What the attacker managed to get: the key, the nights it read and the sealed packets it opened."""
     ltk_recovered: bool = False
     nights_recorded: int = 0
     nights_read: int = 0
@@ -27,7 +29,10 @@ class AttackReport:
 
 
 class QuantumAttacker:
+    """The future attacker: it only has its recordings and a (simulated) quantum computer."""
+
     def __init__(self, oracle: QuantumOracle):
+        """Keeps the oracle that stands in for Shor's algorithm."""
         self.oracle = oracle
 
     def attack_radio(self, recorded: Transcript, central: str, peripheral: str) -> AttackReport:
@@ -48,14 +53,22 @@ class QuantumAttacker:
 
     def attack_sealed_packets(self, packets: list[bytes], report: AttackReport | None = None) -> AttackReport:
         """
-        Tries the phone uploads. They are sealed with ML-KEM-768: Shor's
-        algorithm does not apply, so the oracle has no key to give.
+        Tries to open the recorded phone uploads.
+
+        They are sealed with ML-KEM-768. The oracle only knows ECDH keys
+        (Shor's algorithm does not break ML-KEM), so the attacker has no
+        decapsulation key. It still tries, with a key pair of its own, and
+        counts how many packets actually open. The result "0 opened" rests on
+        the assumption that ML-KEM is safe from quantum computers.
         """
         report = report or AttackReport()
         report.sealed_packets_recorded = len(packets)
         report.sealed_packets_opened = 0
+        _, guessed_key = crypto.ml_kem_768_keygen()
         for packet in packets:
-            kem_ciphertext = packet[:1088]
-            if self.oracle.recover_private_key(kem_ciphertext) is not None:  # never true for ML-KEM
+            try:
+                crypto.open_sealed(guessed_key, packet)
                 report.sealed_packets_opened += 1
+            except Exception:
+                pass  # wrong key: AES-GCM integrity check fails
         return report

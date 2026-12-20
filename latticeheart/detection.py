@@ -58,15 +58,18 @@ class RuleDetector:
     ]
 
     def fit(self, rows: list[dict]) -> "RuleDetector":
+        """Rules do not learn anything, so there is nothing to do here."""
         return self
 
     def check(self, row: dict) -> tuple[bool, str]:
+        """Returns (alert, reason): which rules fired today, or none."""
         if row["clinic_visit"]:
             return False, "clinic mode"
         fired = [text for text, rule in self.RULES if rule(row)]
         return bool(fired), "; ".join(fired)
 
     def size_bytes(self) -> int:
+        """Rough memory needed on a chip: one threshold per rule."""
         return len(self.RULES) * 4  # one threshold per rule
 
 
@@ -87,6 +90,7 @@ class PatientBaseline:
     RELEARN_DAYS = 14  # after a clinic visit, days used to re-learn setting-dependent columns
 
     def __init__(self, threshold: float = 6.0):
+        """Starts an empty model; `threshold` is how many spreads away counts as abnormal."""
         self.threshold = threshold
         self.center: dict[str, float] = {}
         self.scale: dict[str, float] = {}
@@ -94,6 +98,7 @@ class PatientBaseline:
         self._relearn: list[dict] = []
 
     def fit(self, rows: list[dict], columns: list[str] | None = None) -> "PatientBaseline":
+        """Learns the median and spread of each column from the given days (clinic days are skipped)."""
         days = [r for r in rows if not r["clinic_visit"]]
         for col in columns or MODEL_COLUMNS:
             values = [float(r[col]) for r in days]
@@ -118,6 +123,7 @@ class PatientBaseline:
                 self.masked, self._relearn = set(), []
 
     def score(self, row: dict) -> tuple[float, str]:
+        """Returns how unusual today is (the largest distance) and which column caused it."""
         best, column = 0.0, ""
         for col in MODEL_COLUMNS:
             if col in self.masked:
@@ -128,6 +134,7 @@ class PatientBaseline:
         return best, column
 
     def check(self, row: dict) -> tuple[bool, str]:
+        """Returns (alert, reason) for one day."""
         if row["clinic_visit"]:
             return False, "clinic mode"
         score, column = self.score(row)
@@ -136,6 +143,7 @@ class PatientBaseline:
         return True, f"{column} is {score:.0f}x its usual spread (usual {self.center[column]:g}, today {row[column]})"
 
     def size_bytes(self) -> int:
+        """Rough memory needed on a chip: two numbers per column."""
         return len(MODEL_COLUMNS) * 2 * 4  # median + spread per column, 4-byte floats
 
 
@@ -145,15 +153,20 @@ class GlobalForest:
     name = "Global Isolation Forest (AI)"
 
     def __init__(self, false_alarm_target: float = 0.01, seed: int = 0):
+        """`false_alarm_target` is the share of normal training days allowed above the cutoff."""
         self.false_alarm_target = false_alarm_target
         self.seed = seed
         self.model = None
         self.cutoff = 0.0
 
     def fit(self, rows: list[dict]) -> "GlobalForest":
+        """Trains the Isolation Forest and picks the alarm cutoff from the training scores."""
         from sklearn.ensemble import IsolationForest
         import numpy as np
-        days = [r for r in rows if not r["clinic_visit"]]
+        # Train on normal, non-clinic days only (the other patients' history is labeled).
+        days = [r for r in rows if not r["clinic_visit"] and r.get("label", "normal") == "normal"]
+        if not days:
+            raise ValueError("GlobalForest needs at least one normal, non-clinic day to train on")
         x = np.array([[float(r[c]) for c in MODEL_COLUMNS] for r in days])
         self.model = IsolationForest(n_estimators=100, random_state=self.seed).fit(x)
         scores = -self.model.score_samples(x)
@@ -162,6 +175,8 @@ class GlobalForest:
 
     def check_many(self, rows: list[dict]) -> list[tuple[bool, str]]:
         """Scores many days at once (much faster than one by one)."""
+        if not rows:
+            return []
         import numpy as np
         scores = -self.model.score_samples(np.array([[float(r[c]) for c in MODEL_COLUMNS] for r in rows]))
         return [(False, "clinic mode") if r["clinic_visit"] else
@@ -169,9 +184,11 @@ class GlobalForest:
                 for r, s in zip(rows, scores)]
 
     def check(self, row: dict) -> tuple[bool, str]:
+        """Returns (alert, reason) for one day."""
         return self.check_many([row])[0]
 
     def size_bytes(self) -> int:
+        """Rough memory needed on a chip, from the number of tree nodes."""
         nodes = sum(tree.tree_.node_count for tree in self.model.estimators_)
         return nodes * 16  # feature index + threshold + two child links, roughly
 
@@ -214,6 +231,8 @@ def compare_detectors(rows: list[dict], labels: list[str], baseline_days: int = 
     half = patients[len(patients) // 2 - 1] if len(patients) > 1 else patients[0]
     train_rows = [r for r in rows if r["patient"] <= half]
     test_rows = [r for r in rows if r["patient"] > half and r["day"] > baseline_days]
+    if len(patients) < 2 or not test_rows:
+        raise ValueError(f"need at least 2 patients and more than {baseline_days} days per patient to compare detectors")
 
     rules = RuleDetector()
     forest = GlobalForest().fit(train_rows)
@@ -224,6 +243,7 @@ def compare_detectors(rows: list[dict], labels: list[str], baseline_days: int = 
 
     def run_baselines(days: list[dict]) -> list[tuple[bool, str]]:
         # Days must be in order for each patient: observe() updates the model after clinic visits.
+        """Runs each patient's model day by day, letting it re-learn after clinic visits."""
         decisions = []
         for r in days:
             model = baselines[r["patient"]]

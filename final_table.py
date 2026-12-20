@@ -70,6 +70,7 @@ ANSWER (shield effectiveness assumed {result['shield_effectiveness']:.0%}, synth
 
 
 def main() -> None:
+    """Reads the options, builds the final table and prints it with the answer."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shield", type=float, default=0.9, help="assumed shield effectiveness 0..1")
     parser.add_argument("--markdown", action="store_true", help="print the table as Markdown")

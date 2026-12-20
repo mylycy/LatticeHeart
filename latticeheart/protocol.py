@@ -59,6 +59,7 @@ class PDU:
 
     @property
     def size_bytes(self) -> int:
+        """How many bytes this packet takes on the air."""
         return len(self.payload)
 
 
@@ -68,6 +69,7 @@ class Transcript:
     pdus: list = field(default_factory=list)
 
     def capture(self, pdu: PDU) -> None:
+        """Adds one packet to the end of the recording."""
         self.pdus.append(pdu)
 
     def find(self, name: str, sender: str | None = None, session: int = 0) -> PDU:
@@ -79,14 +81,17 @@ class Transcript:
 
     @property
     def total_bytes(self) -> int:
+        """Total bytes recorded."""
         return sum(p.size_bytes for p in self.pdus)
 
     @property
     def bytes_in_the_clear(self) -> int:
+        """Bytes that were sent without encryption."""
         return sum(p.size_bytes for p in self.pdus if p.in_the_clear)
 
     @property
     def sessions(self) -> list[int]:
+        """Numbers of the later connections in the recording (pairing excluded)."""
         return sorted({p.session for p in self.pdus if p.session > 0})
 
 
@@ -105,12 +110,15 @@ class QuantumOracle:
     """
 
     def __init__(self):
+        """Starts with no keys registered."""
         self._private_keys: dict[bytes, object] = {}
 
     def register(self, private_key, public_key_bytes: bytes) -> None:
+        """Remembers which private key belongs to a public key."""
         self._private_keys[public_key_bytes] = private_key
 
     def recover_private_key(self, public_key_bytes: bytes):
+        """Gives the private key for a captured public key, or None (what Shor would do)."""
         return self._private_keys.get(public_key_bytes)
 
 
@@ -293,6 +301,7 @@ def start_encryption(transcript: Transcript, session: int, central: str, periphe
 
 
 def session_key_for(transcript: Transcript, session: int, ltk: bytes, central: str, peripheral: str) -> bytes:
+    """Rebuilds the session key of one connection from the LTK and that connection's random values."""
     enc_req = transcript.find("LL_ENC_REQ", central, session).payload
     enc_rsp = transcript.find("LL_ENC_RSP", peripheral, session).payload
     return crypto.derive_session_key(ltk, enc_req[:SKD_BYTES] + enc_rsp[:SKD_BYTES])

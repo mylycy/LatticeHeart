@@ -120,6 +120,7 @@ def simulate_patient(patient: int, days: int, rng: random.Random, attack_rate: f
 
 def build_dataset(patients: int = 50, days: int = 365, attack_rate: float = 0.05, seed: int = 1,
                   pairing_open: bool = True) -> list[dict]:
+    """Simulates every patient and returns all rows together."""
     rng = random.Random(seed)
     rows = []
     for patient in range(1, patients + 1):
@@ -128,6 +129,7 @@ def build_dataset(patients: int = 50, days: int = 365, attack_rate: float = 0.05
 
 
 def write_csv(rows: list[dict], path: str) -> None:
+    """Saves the rows to a CSV file, with the columns in a fixed order."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()

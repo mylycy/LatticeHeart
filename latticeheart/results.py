@@ -70,25 +70,30 @@ def build_final_table(shield_effectiveness: float = 0.9, patients: int = 50, day
         "recorded_phone_uploads_opened": {
             "works": "always (it only listens)",
             "no_guardian": "exposed (assumed: today's apps use classical TLS)",
-            "crypto_only": f"{opened:g}% opened",
-            "plus_shield": f"{opened:g}% opened",
-            "plus_ai": f"{opened:g}% opened",
+            "crypto_only": f"{opened:g}% opened (ML-KEM assumed safe from Shor)",
+            "plus_shield": f"{opened:g}% opened (ML-KEM assumed safe from Shor)",
+            "plus_ai": f"{opened:g}% opened (ML-KEM assumed safe from Shor)",
         },
     }
+    def pct(value) -> str:
+        """Formats a percentage, or '-' when there was no data."""
+        return "-" if value is None else f"{value:g}%"
+
     for label in ACTIVE_ATTACKS:
+        seen_ai, seen_rules = ai.get(label, {}).get("percent"), rules.get(label, {}).get("percent")
         table[label] = {
-            "works": f"{works_open[label]:g}% / {works_closed[label]:g}%",
+            "works": f"{pct(works_open[label])} / {pct(works_closed[label])}",
             "no_guardian": "not seen",
             "crypto_only": "not seen",
             "plus_shield": "not seen",
-            "plus_ai": f"seen {ai[label]['percent']:g}% (rules: {rules[label]['percent']:g}%)",
+            "plus_ai": f"seen {pct(seen_ai)} (rules: {pct(seen_rules)})",
         }
     return {
         "shield_effectiveness": shield_effectiveness,
         "table": table,
         "false_alarms_per_patient_year": {
-            "ai": ai["normal"]["false_alarms_per_patient_year"],
-            "rules": rules["normal"]["false_alarms_per_patient_year"],
+            "ai": ai.get("normal", {}).get("false_alarms_per_patient_year"),
+            "rules": rules.get("normal", {}).get("false_alarms_per_patient_year"),
         },
         "raw": {
             "scenario_d": shield,

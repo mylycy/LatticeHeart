@@ -25,6 +25,7 @@ def print_pairing(transcript: Transcript, title: str) -> None:
 
 
 def print_attack(attack: dict) -> None:
+    """Prints whether the future attacker rebuilt the key and, if so, what it read."""
     if not attack["ltk_recovered"]:
         print("  >> Future quantum attacker: could NOT rebuild the key. Data stays private.")
         return
@@ -37,12 +38,14 @@ def print_attack(attack: dict) -> None:
 
 
 def print_scenario_a(result: dict) -> None:
+    """Prints Scenario A: pairing packets and the attack result."""
     print(f"\n{LINE}\n{result['name'].upper()}: implant <-> reader, direct (ECDH)\n{LINE}")
     print_pairing(result["transcript"], "Implant <-> Reader/App")
     print_attack(result["attack"])
 
 
 def print_scenario_b(result: dict) -> None:
+    """Prints Scenario B: both legs (implant and hospital) and their attack results."""
     print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
     print_pairing(result["inner_leg"]["transcript"], "Leg 1: Implant <-> Guardian (implant unchanged, ECDH)")
     print_attack(result["inner_leg"]["attack"])
@@ -51,6 +54,7 @@ def print_scenario_b(result: dict) -> None:
 
 
 def print_scenario_c(result: dict) -> None:
+    """Prints Scenario C: how much is exposed after 1, 5 and 10 years."""
     print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
     print(f"  One pairing, then one telemetry read per night for {result['days']} nights, same LTK.")
     print(f"  Key rebuilt by the future attacker: {result['ltk_recovered']}\n")
@@ -62,6 +66,7 @@ def print_scenario_c(result: dict) -> None:
 
 
 def print_scenario_d(result: dict) -> None:
+    """Prints Scenario D: pairings broken and nights read for each shield level."""
     print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
     print(f"  {result['trials']} simulated patients per row: clinic pairing + {result['nights']} nightly reads,")
     print("  shield on during every exchange the Guardian starts. 0% = no shield.\n")
@@ -78,6 +83,7 @@ def print_scenario_d(result: dict) -> None:
 
 
 def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None) -> None:
+    """Prints a one-line summary of every scenario and the overall conclusion."""
     print(f"\n{LINE}\nCONCLUSION\n{LINE}")
     last = c["rows"][-1] if c["rows"] else None
     print(f"""

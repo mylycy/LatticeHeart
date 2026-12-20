@@ -31,12 +31,14 @@ CENTRAL, PERIPHERAL = "Reader/App", "Implant"
 
 
 def hex_preview(data: bytes, limit: int = 24) -> str:
+    """Shows the first bytes of a packet in hexadecimal, followed by '...' if it is longer."""
     text = data.hex(" ")
     return text if len(data) <= limit else data[:limit].hex(" ") + " ..."
 
 
 def trace(seed: int, day: int) -> dict:
     # Step 1: the implant measures the day.
+    """Runs one night from start to finish and returns every step as a dictionary."""
     generator = TelemetryGenerator(seed)
     for earlier in range(1, day):  # advance the patient to the chosen day
         generator.day(earlier)
@@ -75,6 +77,7 @@ def trace(seed: int, day: int) -> dict:
 
 
 def print_trace(result: dict) -> None:
+    """Prints the steps returned by trace() in a readable way."""
     r = result["step1_reading"]
     print("STEP 1 - telemetry.py: what the implant measured today")
     print(f"  day {r['day']} | battery {r['battery_percent']}% | heart rate avg {r['heart_rate_avg_bpm']} "
@@ -105,6 +108,7 @@ def print_trace(result: dict) -> None:
 
 
 def main() -> None:
+    """Reads the options, runs the trace, prints it and optionally saves it as JSON."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seed", type=int, default=7, help="which simulated patient (default 7)")
     parser.add_argument("--day", type=int, default=4, help="which day since implant (default 4)")

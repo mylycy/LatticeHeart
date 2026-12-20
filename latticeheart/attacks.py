@@ -44,6 +44,7 @@ class Day:
     recorded_clinic_command: PDU | None = None  # what a spy captured at an earlier clinic visit
 
     def next_session(self) -> int:
+        """Returns a new, unused session number for the next connection."""
         self.session += 1
         return self.session
 
@@ -70,10 +71,12 @@ def clinic_visit(day: Day, force_change: bool = False) -> dict:
 
 
 def passive_recording(day: Day) -> dict:
+    """A silent recorder: it sends nothing, so nothing on the air changes."""
     return {"event": "passive_recording", "packets_sent": 0}
 
 
 def fake_pairing(day: Day) -> dict:
+    """An unknown device connects and tries to pair with the implant."""
     stranger = f"Unknown-{day.rng.randrange(1 << 16):04x}"
     session = day.next_session()
     day.implant.accept_connection(day.air, stranger, session)
@@ -85,6 +88,7 @@ def fake_pairing(day: Day) -> dict:
 
 
 def battery_drain(day: Day) -> dict:
+    """An unknown device opens 1,500 to 2,500 connections, each one costing battery."""
     stranger = f"Unknown-{day.rng.randrange(1 << 16):04x}"
     attempts = day.rng.randint(1500, 2500)
     before = day.implant.extra_drain_percent
@@ -95,6 +99,7 @@ def battery_drain(day: Day) -> dict:
 
 
 def stealthy_drain(day: Day) -> dict:
+    """An unknown device opens 12 to 19 connections, just under the rules' limit of 20."""
     stranger = f"Unknown-{day.rng.randrange(1 << 16):04x}"
     attempts = day.rng.randint(12, 19)
     for _ in range(attempts):
@@ -103,6 +108,7 @@ def stealthy_drain(day: Day) -> dict:
 
 
 def malicious_command(day: Day) -> dict:
+    """Fake pairing, then a command that raises the lower rate to 85-100 bpm."""
     paired = fake_pairing(day)
     stranger = paired["device"]
     if not paired["bonded"]:

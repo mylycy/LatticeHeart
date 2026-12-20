@@ -16,6 +16,7 @@ from latticeheart.scenarios import (
 
 
 def main() -> None:
+    """Runs scenarios A to D one after the other and prints each report."""
     print("=" * 72)
     print("LatticeHeart - BLE pacemaker pairing vs a future quantum attacker (simulation)")
     print("=" * 72)

@@ -29,11 +29,13 @@ EXPLAIN = {
 
 
 def reading_line(r) -> str:
+    """Formats one night of telemetry as a short line of text."""
     return (f"battery {r.battery_percent}% | heart rate {r.heart_rate_avg_bpm} bpm "
             f"(min {r.heart_rate_min_bpm}) | pacing {r.pacing_percent}% | lower rate {r.lower_rate_bpm} bpm")
 
 
 def main() -> None:
+    """Sets up one patient, runs each attack once and prints what happened."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seed", type=int, default=4)
     parser.add_argument("--json", metavar="FILE")
