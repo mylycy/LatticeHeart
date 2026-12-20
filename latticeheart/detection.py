@@ -194,3 +194,55 @@ def evaluate(alerts: list[tuple[dict, bool]], labels: list[str]) -> dict:
     if normal:
         normal["false_alarms_per_patient_year"] = round(normal["alerts"] / normal["days"] * 365, 1)
     return result
+
+
+BASELINE_DAYS = 60  # each test patient's first days, used to learn their normal
+
+
+def compare_detectors(rows: list[dict], labels: list[str], baseline_days: int = BASELINE_DAYS) -> dict:
+    """
+    Runs the three detectors on the same test days and scores them.
+
+    Patients in the first half train the global model. Patients in the
+    second half are tested on the days after their baseline period; each
+    of them gets a personal model learned from their own baseline days.
+    Returns results, model sizes, time per day and every decision.
+    """
+    import time
+
+    patients = sorted({r["patient"] for r in rows})
+    half = patients[len(patients) // 2 - 1] if len(patients) > 1 else patients[0]
+    train_rows = [r for r in rows if r["patient"] <= half]
+    test_rows = [r for r in rows if r["patient"] > half and r["day"] > baseline_days]
+
+    rules = RuleDetector()
+    forest = GlobalForest().fit(train_rows)
+    baselines = {
+        p: PatientBaseline().fit([r for r in rows if r["patient"] == p and r["day"] <= baseline_days])
+        for p in sorted({r["patient"] for r in test_rows})
+    }
+
+    def run_baselines(days: list[dict]) -> list[tuple[bool, str]]:
+        # Days must be in order for each patient: observe() updates the model after clinic visits.
+        decisions = []
+        for r in days:
+            model = baselines[r["patient"]]
+            decisions.append(model.check(r))
+            model.observe(r)
+        return decisions
+
+    runners = {
+        RuleDetector.name: (lambda days: [rules.check(r) for r in days], rules.size_bytes()),
+        PatientBaseline.name: (run_baselines, PatientBaseline().size_bytes()),
+        GlobalForest.name: (forest.check_many, forest.size_bytes()),
+    }
+    out = {"train_patients": half, "test_rows": len(test_rows), "results": {}, "model_size_bytes": {},
+           "microseconds_per_day": {}, "decisions": {}}
+    for name, (run, size) in runners.items():
+        start = time.perf_counter()
+        decisions = list(zip(test_rows, run(test_rows)))
+        out["microseconds_per_day"][name] = (time.perf_counter() - start) / max(1, len(test_rows)) * 1e6
+        out["results"][name] = evaluate([(r, alert) for r, (alert, _) in decisions], labels)
+        out["model_size_bytes"][name] = size
+        out["decisions"][name] = decisions
+    return out

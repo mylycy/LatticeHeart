@@ -276,6 +276,35 @@ STEP 4 - does it fit on a small chip?
 - **Zero false alarms is a property of our synthetic data**, not a result about real patients. Real days are messier.
 - Nothing detects the **passive recorder**: only the shield works against it.
 
+## Phase 6: the final table
+
+`final_table.py` runs every experiment and puts the results side by side. Each column adds one layer on top of the previous one. "Does it work?" depends only on the implant (open vs closed pairing), never on the Guardian, which is read-only. Shield effectiveness is **assumed** to be 90%; run `python final_table.py --shield 0.5` to see a weaker shield.
+
+| Attack | Does it work? (open / closed pairing) | No Guardian (today) | Guardian: crypto only | + shield | + AI detector |
+|---|---|---|---|---|---|
+| Silent quantum recorder (radio) | always (it only listens) | 100% of nights read | 100% of nights read | 0% of nights read (1.2% of pairings broken) | 0% of nights read (not seen) |
+| Recorded phone uploads | always (it only listens) | exposed (assumed: today's apps use classical TLS) | 0% opened | 0% opened | 0% opened |
+| Fake pairing | 100% / 0% | not seen | not seen | not seen | seen 80.3% (rules: 80.3%) |
+| Battery drain | 100% / 100% | not seen | not seen | not seen | seen 91.9% (rules: 95.2%) |
+| Malicious command | 100% / 0% | not seen | not seen | not seen | seen 100% (rules: 100%) |
+| Replay | 0% / 0% | not seen | not seen | not seen | seen 93.8% (rules: 93.8%) |
+| Stealthy drain | 100% / 100% | not seen | not seen | not seen | seen 72.6% (rules: 0%) |
+
+**Answer** (shield effectiveness assumed 90%, synthetic data):
+
+**Yes, largely, but not completely.**
+
+- Guardian -> hospital: protected. ML-KEM-768 sealed packets were never opened.
+- Implant -> Guardian: still ECDH. The Guardian alone changes nothing here; only the
+  shield can keep a recorder from getting what Shor's algorithm needs, and only if
+  a real shield is as effective as assumed. That is the open question.
+- Active attacks are NOT prevented: the Guardian is read-only and cannot change the
+  implant's rules. Whether they work depends on the implant (open vs closed pairing).
+  The AI detector only gives warning (0.0 false alarms per patient-year here;
+  rules: 0.0). Simple rules catch the known attacks just as well; the
+  per-patient model adds value against attacks designed to slip under fixed rules.
+- Nothing detects a silent recorder.
+
 ## Getting started
 
 Requires **Python 3.10+**.
@@ -294,6 +323,7 @@ python trace_guardian_night.py       # the full Guardian flow (try --shield 0)
 python trace_attacks.py              # each Phase 4 attack, step by step
 python generate_dataset.py           # labeled dataset -> data/dataset.csv
 python run_detection.py              # Phase 5: rules vs AI
+python final_table.py                # Phase 6: the final table and the answer
 python -m pytest      # run the tests
 ```
 
@@ -307,6 +337,7 @@ LatticeHeart/
 ├── trace_attacks.py        # each Phase 4 attack, step by step
 ├── generate_dataset.py     # writes the labeled dataset (CSV) and a summary
 ├── run_detection.py        # Phase 5: compares rules, per-patient AI and a global model
+├── final_table.py          # Phase 6: final table (attack x protection layer) and the answer
 ├── latticeheart/
 │   ├── crypto.py           # math only: ECDH, ML-KEM, HKDF, AES-CCM
 │   ├── protocol.py         # BLE pairing model, encrypted sessions, recording attacker
@@ -317,6 +348,7 @@ LatticeHeart/
 │   ├── monitor.py          # what the Guardian's radio can observe
 │   ├── dataset.py          # builds the labeled dataset, one row per patient per day
 │   ├── detection.py        # rule detector, per-patient baseline, Isolation Forest, evaluation
+│   ├── results.py          # Phase 6: runs every experiment for the final table
 │   ├── scenarios.py        # scenarios A-D and the full Guardian flow (returns data, prints nothing)
 │   └── report.py           # formatting and printing only
 └── tests/                  # pytest tests
@@ -335,7 +367,7 @@ LatticeHeart/
   - [x] Scenario D: Guardian with a radio shield during every exchange
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
-- [ ] **Phase 6:** final results table (attack × protection layer)
+- [x] **Phase 6:** final results table (attack × protection layer)
 
 ## Known simplifications
 

@@ -17,14 +17,26 @@ Usage:
 """
 import argparse
 import json
-import time
 
 from latticeheart.attacks import ATTACKS
 from latticeheart.dataset import build_dataset
-from latticeheart.detection import GlobalForest, PatientBaseline, RuleDetector, evaluate
+from latticeheart.detection import BASELINE_DAYS, compare_detectors
 
-BASELINE_DAYS = 60
 LABELS = ["normal", *ATTACKS]
+
+
+def first_examples(decisions: list) -> dict:
+    """Picks the first alert for each label, and the first miss for each attack, to show as examples."""
+    examples = {}
+    for row, (alert, reason) in decisions:
+        label = row["label"]
+        if alert and label not in examples:
+            examples[label] = f"patient {row['patient']} day {row['day']}: {reason}"
+        missed = f"missed {label}"
+        if not alert and label not in ("normal", "passive_recording") and missed not in examples:
+            examples[missed] = (f"patient {row['patient']} day {row['day']} "
+                                f"(near Guardian: {bool(row['guardian_in_range'])}): {reason}")
+    return examples
 
 
 def main() -> None:
@@ -37,52 +49,15 @@ def main() -> None:
     args = parser.parse_args()
 
     rows = build_dataset(args.patients, args.days, seed=args.seed, pairing_open=not args.closed_pairing)
-    half = args.patients // 2
-    train_patients = [r for r in rows if r["patient"] <= half]
-    test_rows = [r for r in rows if r["patient"] > half and r["day"] > BASELINE_DAYS]
+    comparison = compare_detectors(rows, LABELS)
+    half = comparison["train_patients"]
     print(f"STEP 1 - dataset: {len(rows)} days ({args.patients} synthetic patients x {args.days} days)")
     print(f"STEP 2 - split: patients 1-{half} train the global model; patients {half + 1}-{args.patients} are tested")
-    print(f"         on days {BASELINE_DAYS + 1}-{args.days} ({len(test_rows)} days). Days 1-{BASELINE_DAYS} are each "
-          f"test patient's baseline.\n")
+    print(f"         on days {BASELINE_DAYS + 1}-{args.days} ({comparison['test_rows']} days). Days 1-{BASELINE_DAYS} are "
+          f"each test patient's baseline.\n")
 
-    detectors = {}
-    rules = RuleDetector()
-    forest = GlobalForest().fit(train_patients)
-    baselines = {}
-    for patient in sorted({r["patient"] for r in test_rows}):
-        own = [r for r in rows if r["patient"] == patient and r["day"] <= BASELINE_DAYS]
-        baselines[patient] = PatientBaseline().fit(own)
-
-    def run_baselines(days: list[dict]) -> list[tuple[bool, str]]:
-        out = []
-        for r in days:  # days are in order for each patient
-            model = baselines[r["patient"]]
-            out.append(model.check(r))
-            model.observe(r)
-        return out
-
-    results, examples, timings = {}, {}, {}
-    for name, run in (
-        (rules.name, lambda days: [rules.check(r) for r in days]),
-        (PatientBaseline.name, run_baselines),
-        (forest.name, forest.check_many),
-    ):
-        start = time.perf_counter()
-        decisions = [(r, *d) for r, d in zip(test_rows, run(test_rows))]
-        timings[name] = (time.perf_counter() - start) / len(test_rows) * 1e6
-        results[name] = evaluate([(r, alert) for r, alert, _ in decisions], LABELS)
-        examples[name] = {}
-        for r, alert, reason in decisions:
-            key = r["label"] if alert else None
-            if key and key not in examples[name]:
-                examples[name][key] = f"patient {r['patient']} day {r['day']}: {reason}"
-            if not alert and r["label"] not in ("normal", "passive_recording") and f"missed {r['label']}" not in examples[name]:
-                examples[name][f"missed {r['label']}"] = f"patient {r['patient']} day {r['day']} (near Guardian: {bool(r['guardian_in_range'])}): {reason}"
-        detectors[name] = {
-            "Rules (MedMon-style)": rules.size_bytes(),
-            "Per-patient baseline (AI)": PatientBaseline().size_bytes(),
-            "Global Isolation Forest (AI)": forest.size_bytes(),
-        }[name]
+    results, timings, detectors = comparison["results"], comparison["microseconds_per_day"], comparison["model_size_bytes"]
+    examples = {name: first_examples(decisions) for name, decisions in comparison["decisions"].items()}
 
     print("STEP 3 - share of days with an alert (higher is better for attacks, lower for normal days)\n")
     names = list(results)
