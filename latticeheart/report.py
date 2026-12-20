@@ -1,0 +1,78 @@
+"""
+report.py
+=========
+The printing layer. No crypto and no protocol logic here: it only formats
+what scenarios.py returned.
+"""
+from latticeheart.protocol import Transcript
+
+LINE = "=" * 72
+
+
+def print_pairing(transcript: Transcript, title: str) -> None:
+    """Prints every pairing packet plus a one-line summary of later sessions."""
+    print(f"\n--- {title} ---")
+    for pdu in transcript.pdus:
+        if pdu.session == 0:
+            state = "IN THE CLEAR" if pdu.in_the_clear else "ENCRYPTED"
+            print(f"  [{pdu.phase:13}] {pdu.name:18} from {pdu.sender:10} {pdu.size_bytes:>5} bytes  ({state})")
+    sessions = transcript.sessions
+    if sessions:
+        session_bytes = sum(p.size_bytes for p in transcript.pdus if p.session > 0)
+        print(f"  + {len(sessions)} encrypted session(s) reusing the same LTK: {session_bytes} bytes")
+    print(f"  Total: {transcript.total_bytes} bytes | in the clear: {transcript.bytes_in_the_clear} bytes "
+          f"({transcript.bytes_in_the_clear / transcript.total_bytes:.0%})")
+
+
+def print_attack(attack: dict) -> None:
+    if not attack["ltk_recovered"]:
+        print("  >> Future quantum attacker: could NOT rebuild the key. Data stays private.")
+        return
+    print("  >> Future quantum attacker: rebuilt the key and decrypted the recording.")
+    first = attack["readings"][0].to_dict()
+    episodes = ", ".join(e["type"] for e in first["episodes"]) or "none"
+    print(f"     What they read: battery {first['battery_percent']}%, "
+          f"heart rate {first['heart_rate_avg_bpm']} bpm (min {first['heart_rate_min_bpm']}, "
+          f"max {first['heart_rate_max_bpm']}), pacing {first['pacing_percent']}%, episodes: {episodes}")
+
+
+def print_scenario_a(result: dict) -> None:
+    print(f"\n{LINE}\n{result['name'].upper()}: implant <-> reader, direct (ECDH)\n{LINE}")
+    print_pairing(result["transcript"], "Implant <-> Reader/App")
+    print_attack(result["attack"])
+
+
+def print_scenario_b(result: dict) -> None:
+    print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
+    print_pairing(result["inner_leg"]["transcript"], "Leg 1: Implant <-> Guardian (implant unchanged, ECDH)")
+    print_attack(result["inner_leg"]["attack"])
+    print_pairing(result["outer_leg"]["transcript"], "Leg 2: Guardian <-> Hospital (ML-KEM-768)")
+    print_attack(result["outer_leg"]["attack"])
+
+
+def print_scenario_c(result: dict) -> None:
+    print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
+    print(f"  One pairing, then one telemetry read per night for {result['days']} nights, same LTK.")
+    print(f"  Key rebuilt by the future attacker: {result['ltk_recovered']}\n")
+    print(f"  {'After':>8} | {'nights exposed':>14} | {'arrhythmia episodes':>19} | {'bytes recorded':>14} | pairings to break")
+    for row in result["rows"]:
+        print(f"  {row['year']:>3} year{'s' if row['year'] > 1 else ' '} | {row['readings_exposed']:>14} | "
+              f"{row['episodes_exposed']:>19} | {row['bytes_recorded']:>14} | {row['pairings_to_break']}")
+    print("\n  Breaking ONE pairing opens EVERY night recorded under it.")
+
+
+def print_conclusion(a: dict, b: dict, c: dict) -> None:
+    print(f"\n{LINE}\nCONCLUSION\n{LINE}")
+    last = c["rows"][-1] if c["rows"] else None
+    print(f"""
+  Scenario A (today):           exposed = {a['attack']['ltk_recovered']}
+  Scenario B, implant leg:      exposed = {b['inner_leg']['attack']['ltk_recovered']}
+  Scenario B, hospital leg:     exposed = {b['outer_leg']['attack']['ltk_recovered']}""")
+    if last:
+        print(f"  Scenario C, {last['year']} years same key: {last['readings_exposed']} nights exposed")
+    print("""
+  The Guardian protects the hospital leg. The implant leg still uses ECDH,
+  so it stays exposed: that is the structural limit this study measures.
+  Next step (Scenario D): can a radio shield during pairing hide enough of
+  the exchange to stop the attacker from rebuilding the key?
+""")

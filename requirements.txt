@@ -1,0 +1,3 @@
+cryptography>=42
+kyber-py>=1.2
+pytest>=8

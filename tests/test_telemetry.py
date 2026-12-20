@@ -1,0 +1,21 @@
+"""Tests for the synthetic telemetry."""
+from latticeheart.telemetry import DailyTelemetry, Episode, EpisodeType, TelemetryGenerator
+
+
+def test_round_trip_through_bytes():
+    original = DailyTelemetry(42, 97.53, 70, 58, 120, 30, 520,
+                              [Episode(EpisodeType.ATRIAL_FIBRILLATION, 600, 150)])
+    assert DailyTelemetry.from_bytes(original.to_bytes()) == original
+
+
+def test_same_seed_gives_same_patient():
+    assert TelemetryGenerator(7).day(1) == TelemetryGenerator(7).day(1)
+
+
+def test_values_stay_in_plausible_ranges():
+    generator = TelemetryGenerator(1)
+    for day in range(1, 3651):
+        reading = generator.day(day)
+        assert 0 <= reading.battery_percent <= 100
+        assert 30 <= reading.heart_rate_min_bpm <= reading.heart_rate_avg_bpm <= reading.heart_rate_max_bpm <= 220
+        assert 0 <= reading.pacing_percent <= 100
