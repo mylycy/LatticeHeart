@@ -46,6 +46,8 @@ def build_final_table(shield_effectiveness: float = 0.9, patients: int = 50, day
     shield = scenario_d_shield(levels=(0.0, shield_effectiveness), trials=trials, seed=seed)["rows"]
     nights_no_shield, nights_shield = shield[0]["nights_read_percent"], shield[1]["nights_read_percent"]
     broken_shield = shield[1]["pairings_broken_percent"]
+    # Same shield against a spy in a fixed, good spot (Scenario E): the pessimistic side.
+    fixed = scenario_d_shield(levels=(shield_effectiveness,), trials=trials, seed=seed, spy="fixed_position")["rows"][0]
 
     # 2. Phone uploads to the hospital, recorded and attacked later.
     flow = guardian_full_night(seed=seed, days=5, shield_effectiveness=shield_effectiveness)["attack"]
@@ -64,8 +66,9 @@ def build_final_table(shield_effectiveness: float = 0.9, patients: int = 50, day
             "works": "always (it only listens)",
             "no_guardian": f"{nights_no_shield:g}% of nights read",
             "crypto_only": f"{nights_no_shield:g}% of nights read",
-            "plus_shield": f"{nights_shield:g}% of nights read ({broken_shield:g}% of pairings broken)",
-            "plus_ai": f"{nights_shield:g}% of nights read (not seen)",
+            "plus_shield": f"{nights_shield:g}% of nights read ({broken_shield:g}% of pairings broken); "
+                           f"spy in a fixed good spot: {fixed['nights_read_percent']:g}%",
+            "plus_ai": "same as + shield (not seen)",
         },
         "recorded_phone_uploads_opened": {
             "works": "always (it only listens)",
@@ -97,6 +100,7 @@ def build_final_table(shield_effectiveness: float = 0.9, patients: int = 50, day
         },
         "raw": {
             "scenario_d": shield,
+            "scenario_d_fixed_spy": fixed,
             "sealed_packets": {"recorded": flow.sealed_packets_recorded, "opened": flow.sealed_packets_opened},
             "attack_success_open_pairing": works_open,
             "attack_success_closed_pairing": works_closed,

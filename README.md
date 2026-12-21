@@ -36,14 +36,15 @@ The open research question is the last radio hop: **the implant to Guardian link
 | **A: today** | Implant pairs directly with a reader/app (ECDH) | A future quantum attacker rebuilds the LTK and reads the telemetry |
 | **B: Guardian** | Implant to Guardian (ECDH) + Guardian to hospital (ML-KEM) | Hospital leg stays private; implant leg is still exposed |
 | **C: years under one key** | One pairing, then a telemetry read every night for 10 years | Breaking **one** pairing exposes **all 3,650 nights** |
-| **D: Guardian + radio shield** | 1,000 simulated patients per shield level; clinic pairing + 10 nights | 50% shield: ~24% of pairings broken; 90%: ~1%; 99%: none (see caveats) |
+| **D: Guardian + radio shield** | 1,000 simulated patients per shield level; clinic pairing + 10 nights | 50% shield: ~24% of pairings broken; 90%: ~1%; 99%: none (optimistic, see E) |
+| **E: where the spy stands** | Scenario D again with three spy models (same average packet loss) | Against a spy in a fixed good spot, a 90% shield leaves ~9-10% of patients fully exposed |
 
 How it works:
 
 - **Protocol model** (`core/protocol.py`): the three phases of BLE Secure Connections pairing, plus later encrypted connections, with real message order, sizes and clear/encrypted status.
 - **Synthetic telemetry** (`core/telemetry.py`): battery, heart rate, pacing percentage, lead impedance and arrhythmia episodes. These values are **made up** and do not come from any real patient or manufacturer.
 - **Devices** (`latticeheart/devices/`): `Implant`, `Guardian`, `Phone` and `Hospital` are real objects with their own keys and rules. The Guardian is read-only (it has no way to send commands), keeps the implant's LTK, turns the shield on for every exchange it starts and seals each reading with ML-KEM-768. The phone only carries sealed packets.
-- **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam.
+- **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam. How the spy's luck is spread is a choice (`spy="independent"`, `"per_exchange"` or `"fixed_position"`).
 - **The attacker** (`latticeheart/attacks/quantum_attacker.py`) only uses what was recorded over the air and from the phone's uploads. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
 
 ## Example: one night, step by step
@@ -136,6 +137,90 @@ STEP 5 - years later: quantum attacker with everything it recorded
   radio: nights read: 0 of 3
   phone uploads (ML-KEM): opened 0 of 3
 ```
+
+## Scenario E: where the spy stands
+
+The shield in Scenario D jams each implant packet **independently**, like a separate coin flip. That is optimistic: a real spy's luck is not random packet by packet. Scenario E keeps the same average (the spy loses the same share of packets) and changes only **how the losses are grouped**. The three spy models live in `latticeheart/devices/air.py`:
+
+| Spy model | The coin is flipped... | Stands for |
+|---|---|---|
+| `independent` | once per packet (the original model) | random interference; optimistic |
+| `per_exchange` | once each time the shield turns on | a spy whose position or radio conditions change night to night |
+| `fixed_position` | once, for good | a spy next door with a good antenna; pessimistic, probably closest to a targeted attack |
+
+```
+$ python scripts/run_scenarios.py      (Scenario E part)
+SCENARIO E - WHERE THE SPY STANDS
+========================================================================
+  1000 simulated patients per cell, 10 nights each.
+  Every spy loses the same share of implant packets on average; only HOW the
+  losses are grouped changes.
+
+  Shield 50%:
+    spy model                    | pairings broken | nights read
+    independent (each packet)    |           27.6% |        6.7%
+    per exchange (each night)    |           47.0% |       24.0%
+    fixed position (for good)    |           50.5% |       50.5%
+
+  Shield 90%:
+    spy model                    | pairings broken | nights read
+    independent (each packet)    |            1.2% |        0.0%
+    per exchange (each night)    |            9.0% |        0.8%
+    fixed position (for good)    |            9.2% |        9.2%
+
+  Shield 99%:
+    spy model                    | pairings broken | nights read
+    independent (each packet)    |            0.0% |        0.0%
+    per exchange (each night)    |            0.2% |        0.0%
+    fixed position (for good)    |            0.7% |        0.7%
+
+  Reading: with a spy that lives next door (fixed position), the shield does not
+  protect a few patients a little, it protects most patients fully and leaves the
+  rest FULLY exposed (every night). For that spy, "pairings broken" is simply
+  100% minus the shield's effectiveness. The independent model hid this.
+```
+
+In plain words: against a well-placed spy, a 90% shield does not protect every patient a little, it protects 9 out of 10 patients fully and leaves the 10th **fully exposed for every night**. For that spy, the share of broken pairings is simply 100% minus the shield's effectiveness, so the shield has to be close to 100% to matter. The truth for a real shield is somewhere between the three rows, and unknown.
+
+The same flow, one patient, with a `per_exchange` spy that got lucky during the clinic pairing (shield seed 2): it records the whole pairing and night 1, then loses nights 2 and 3.
+
+```
+$ python scripts/trace_guardian_night.py --spy per_exchange --shield-seed 2
+Shield effectiveness: 90%  (an assumption, see README) | spy model: per_exchange
+
+STEP 1 - clinic: Guardian pairs with the implant, shield ON
+  [pairing] Pairing Request    Guardian    7 B clear     -> recorded by spy
+  [pairing] Pairing Response   Implant     7 B clear     -> recorded by spy
+  [pairing] Public Key         Guardian   64 B clear     -> recorded by spy
+  [pairing] Public Key         Implant    64 B clear     -> recorded by spy
+  [pairing] Pairing Confirm    Implant    16 B clear     -> recorded by spy
+  [pairing] Pairing Random     Guardian   16 B clear     -> recorded by spy
+  [pairing] Pairing Random     Implant    16 B clear     -> recorded by spy
+  [pairing] DHKey Check        Guardian   16 B clear     -> recorded by spy
+  [pairing] DHKey Check        Implant    16 B clear     -> recorded by spy
+  [pairing] Key Distribution   Implant    49 B ENCRYPTED -> recorded by spy
+
+STEP 2 - each night: shield ON -> implant sends telemetry -> shield OFF
+  [night 1] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
+  [night 1] LL_ENC_RSP         Implant    12 B clear     -> recorded by spy
+  [night 1] Data               Implant    29 B ENCRYPTED -> recorded by spy
+  [night 2] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
+  [night 2] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
+  [night 2] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
+  [night 3] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
+  [night 3] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
+  [night 3] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
+  The Guardian received every packet (it holds the LTK) and decrypted the telemetry.
+
+STEP 5 - years later: quantum attacker with everything it recorded
+  radio: 4 of 19 packets were jammed
+  radio: rebuilt the implant's LTK: True
+  radio: nights read: 1 of 3
+    stolen -> day 1: battery 100.0%, heart rate 67 bpm (min 58, max 108), pacing 18%, episodes: none
+  phone uploads (ML-KEM): opened 0 of 3
+```
+
+With `--spy fixed_position --shield-seed 2` the same spy is never jammed and reads all 3 nights.
 
 ## Phase 4: simulated attacks and the labeled dataset
 
@@ -282,7 +367,7 @@ STEP 4 - does it fit on a small chip?
 
 | Attack | Does it work? (open / closed pairing) | No Guardian (today) | Guardian: crypto only | + shield | + AI detector |
 |---|---|---|---|---|---|
-| Silent quantum recorder (radio) | always (it only listens) | 100% of nights read | 100% of nights read | 0% of nights read (1.2% of pairings broken) | 0% of nights read (not seen) |
+| Silent quantum recorder (radio) | always (it only listens) | 100% of nights read | 100% of nights read | 0% of nights read (1.2% of pairings broken); spy in a fixed good spot: 10.2% | same as + shield (not seen) |
 | Recorded phone uploads | always (it only listens) | exposed (assumed: today's apps use classical TLS) | 0% opened (ML-KEM assumed safe from Shor) | 0% opened (ML-KEM assumed safe from Shor) | 0% opened (ML-KEM assumed safe from Shor) |
 | Fake pairing | 100% / 0% | not seen | not seen | not seen | seen 80.3% (rules: 80.3%) |
 | Battery drain | 100% / 100% | not seen | not seen | not seen | seen 91.9% (rules: 95.2%) |
@@ -297,7 +382,9 @@ STEP 4 - does it fit on a small chip?
 - Guardian -> hospital: protected. ML-KEM-768 sealed packets were never opened.
 - Implant -> Guardian: still ECDH. The Guardian alone changes nothing here; only the
   shield can keep a recorder from getting what Shor's algorithm needs, and only if
-  a real shield is as effective as assumed. That is the open question.
+  a real shield is as effective as assumed. Against a spy in a fixed good spot,
+  10.2% of patients stay fully exposed (every night): the shield
+  has to be close to 100% effective. That is the open question.
 - Active attacks are NOT prevented: the Guardian is read-only and cannot change the
   implant's rules. Whether they work depends on the implant (open vs closed pairing).
   The AI detector only gives warning (0.0 false alarms per patient-year here;
@@ -316,9 +403,9 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt      # installs LatticeHeart itself + test tools
 
-python scripts/run_scenarios.py              # scenarios A-D and the conclusion
+python scripts/run_scenarios.py              # scenarios A-E and the conclusion
 python scripts/trace_one_night.py            # one night, step by step (--json trace.json to save)
-python scripts/trace_guardian_night.py       # the full Guardian flow (try --shield 0)
+python scripts/trace_guardian_night.py       # the full Guardian flow (try --shield 0 or --spy fixed_position)
 python scripts/trace_attacks.py              # each Phase 4 attack, step by step
 python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
 python scripts/run_detection.py              # Phase 5: rules vs AI
@@ -336,7 +423,7 @@ LatticeHeart/
 ├── pyproject.toml              # package definition (pip install -e .)
 ├── requirements.txt
 ├── scripts/                    # what you run
-│   ├── run_scenarios.py        # scenarios A-D and the conclusion
+│   ├── run_scenarios.py        # scenarios A-E and the conclusion
 │   ├── trace_one_night.py      # one night: telemetry -> bytes -> radio -> attacker
 │   ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
 │   ├── trace_attacks.py        # each Phase 4 attack, step by step
@@ -362,7 +449,7 @@ LatticeHeart/
 │   │   ├── dataset.py          #   labeled dataset, one row per patient per day
 │   │   └── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
 │   └── experiments/            # research scenarios and results
-│       ├── scenarios.py        #   scenarios A-D and the full Guardian flow (returns data, prints nothing)
+│       ├── scenarios.py        #   scenarios A-E and the full Guardian flow (returns data, prints nothing)
 │       ├── results.py          #   Phase 6: runs every experiment for the final table
 │       └── report.py           #   printing only
 └── tests/                      # 100 pytest tests (~99% coverage), same folders as latticeheart/
@@ -379,6 +466,7 @@ LatticeHeart/
   - [x] Device objects: Implant, Guardian (read-only), Phone (carrier only), Hospital
   - [x] ML-KEM-768 sealing from the Guardian to the hospital
   - [x] Scenario D: Guardian with a radio shield during every exchange
+  - [x] Scenario E: the same shield against three spy models (independent, per exchange, fixed position)
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
 - [x] **Phase 6:** final results table (attack × protection layer)
@@ -390,7 +478,7 @@ LatticeHeart/
 - Telemetry and its binary layout are our own design, not any manufacturer's format.
 - Phase 4 attacks are simplified on purpose: battery cost per connection, the command format and the "normal" noise are our own choices. Because the data is synthetic, a detector that does well here has only shown it can learn **our** model, not real-world traffic.
 - Shor's algorithm is simulated with an oracle, as explained above.
-- **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power, and each packet is jammed independently, which is optimistic: a spy with a better position or a MIMO antenna would tend to capture all packets. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
+- **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power. Scenario D jams each packet independently, which is optimistic; Scenario E shows that a spy in a fixed good spot breaks about 100% minus the effectiveness of all pairings. Even the three spy models are simplifications of real radio physics (distance, fading, MIMO antennas). It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
 
 ## Disclaimer
 

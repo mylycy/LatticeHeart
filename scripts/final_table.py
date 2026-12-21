@@ -52,6 +52,7 @@ def print_markdown(result: dict) -> None:
 def print_answer(result: dict) -> None:
     """Prints the answer to the research question, based on the numbers above."""
     fa = result["false_alarms_per_patient_year"]
+    fixed = result["raw"]["scenario_d_fixed_spy"]
     print(f"""
 ANSWER (shield effectiveness assumed {result['shield_effectiveness']:.0%}, synthetic data)
 
@@ -59,7 +60,9 @@ ANSWER (shield effectiveness assumed {result['shield_effectiveness']:.0%}, synth
   - Guardian -> hospital: protected. ML-KEM-768 sealed packets were never opened.
   - Implant -> Guardian: still ECDH. The Guardian alone changes nothing here; only the
     shield can keep a recorder from getting what Shor's algorithm needs, and only if
-    a real shield is as effective as assumed. That is the open question.
+    a real shield is as effective as assumed. Against a spy in a fixed good spot,
+    {fixed['pairings_broken_percent']:g}% of patients stay fully exposed (every night): the shield
+    has to be close to 100% effective. That is the open question.
   - Active attacks are NOT prevented: the Guardian is read-only and cannot change the
     implant's rules. Whether they work depends on the implant (open vs closed pairing).
     The AI detector only gives warning ({fa['ai']} false alarms per patient-year here;

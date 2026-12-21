@@ -45,6 +45,15 @@ def test_trace_guardian_night_with_and_without_shield(monkeypatch, capsys, tmp_p
     assert "STEP 4" in capsys.readouterr().out
 
 
+def test_trace_guardian_night_with_a_spy_in_a_fixed_spot(monkeypatch, capsys, tmp_path):
+    """--spy fixed_position: with shield seed 2 this spy is never jammed and reads every night."""
+    path = tmp_path / "guardian.json"
+    run(trace_guardian_night, monkeypatch, "--spy", "fixed_position", "--shield-seed", "2", "--json", str(path))
+    data = json.loads(path.read_text())
+    assert data["spy"] == "fixed_position" and data["attack"]["nights_read"] == 3
+    assert "spy model: fixed_position" in capsys.readouterr().out
+
+
 def test_trace_attacks_runs_every_attack(monkeypatch, capsys, tmp_path):
     """python trace_attacks.py --json FILE"""
     path = tmp_path / "attacks.json"

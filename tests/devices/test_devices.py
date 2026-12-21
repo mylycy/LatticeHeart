@@ -161,3 +161,63 @@ def test_attacker_cannot_open_sealed_packets_even_when_it_tries():
     result = guardian_full_night(seed=2, days=2, shield_effectiveness=0.0)
     assert result["attack"].sealed_packets_recorded == 2
     assert result["attack"].sealed_packets_opened == 0
+
+
+def test_unknown_spy_model_is_refused():
+    """Only the three documented spy models exist."""
+    with pytest.raises(ValueError):
+        Shield("Implant", 0.9, random.Random(0), spy="lucky")
+
+
+def test_every_spy_model_loses_the_same_share_of_packets_on_average():
+    """Fair comparison: about 90% of implant packets are lost in all three models."""
+    from latticeheart.core.protocol import PDU
+    from latticeheart.devices.air import SPY_MODELS
+    pdu = PDU("p", "n", "Implant", b"x", True)
+    rng = random.Random(5)
+    for spy in SPY_MODELS:
+        lost = total = 0
+        for _ in range(2000):                      # 2000 spies...
+            shield = Shield("Implant", 0.9, rng, spy=spy)
+            for _ in range(3):                     # ...3 exchanges each, 2 packets per exchange
+                shield.on()
+                lost += shield.blocks(pdu) + shield.blocks(pdu)
+                total += 2
+                shield.off()
+        assert 0.87 < lost / total < 0.93, spy
+
+
+def test_per_exchange_spy_gets_all_or_nothing_of_one_exchange():
+    """Within one exchange the per_exchange spy's luck does not change."""
+    from latticeheart.core.protocol import PDU
+    pdu = PDU("p", "n", "Implant", b"x", True)
+    shield = Shield("Implant", 0.5, random.Random(1), spy="per_exchange")
+    for _ in range(50):
+        shield.on()
+        assert len({shield.blocks(pdu) for _ in range(10)}) == 1
+        shield.off()
+
+
+def test_fixed_position_spy_never_changes_its_luck():
+    """A spy in a fixed spot is either always jammed or never jammed."""
+    from latticeheart.core.protocol import PDU
+    pdu = PDU("p", "n", "Implant", b"x", True)
+    for seed in range(20):
+        shield = Shield("Implant", 0.5, random.Random(seed), spy="fixed_position")
+        seen = set()
+        for _ in range(10):
+            shield.on()
+            seen.add(shield.blocks(pdu))
+            shield.off()
+        assert len(seen) == 1
+
+
+def test_scenario_e_grouped_losses_expose_more_patients():
+    """Same 90% shield: the fixed spy breaks about 10% of pairings and reads those patients' every night."""
+    from latticeheart.experiments.scenarios import scenario_e_spy_position
+    row = scenario_e_spy_position(levels=(0.9,), trials=400, nights=3)["rows"][0]
+    independent, per_exchange, fixed = row["independent"], row["per_exchange"], row["fixed_position"]
+    assert independent["pairings_broken_percent"] < per_exchange["pairings_broken_percent"]
+    assert 6 <= fixed["pairings_broken_percent"] <= 14
+    assert fixed["nights_read_percent"] == fixed["pairings_broken_percent"]   # all nights or none
+    assert per_exchange["nights_read_percent"] < fixed["nights_read_percent"]

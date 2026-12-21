@@ -13,6 +13,8 @@ report.py does the printing.
       night for years, all protected by the same LTK.
   D - Guardian with radio shield: how often can the recorder still break
       the pairing and read nights, for different shield effectiveness?
+  E - where the spy stands: Scenario D again with three spy models, to see
+      how much depends on the spy's packet losses being spread out or grouped.
 
 guardian_full_night() runs the whole Guardian flow with device objects
 (implant, Guardian, phone, hospital) and is used by trace_guardian_night.py.
@@ -22,6 +24,7 @@ import random
 from latticeheart.core import crypto
 from latticeheart.attacks.quantum_attacker import QuantumAttacker
 from latticeheart.devices import Air, Guardian, Hospital, Implant, Phone, Shield
+from latticeheart.devices.air import SPY_MODELS
 from latticeheart.core.protocol import (
     QuantumOracle,
     Transcript,
@@ -138,7 +141,7 @@ def scenario_c_years_same_key(years: int = 10, checkpoints: tuple[int, ...] = (1
 # --- Scenarios with real device objects (latticeheart/devices) -----------------------
 
 def guardian_full_night(seed: int | None = 7, days: int = 3, shield_effectiveness: float = 0.9,
-                        shield_seed: int | None = 1) -> dict:
+                        shield_seed: int | None = 1, spy: str = "independent") -> dict:
     """
     The whole Guardian flow, used by trace_guardian_night.py:
     clinic pairing with the shield, then `days` nights of
@@ -150,7 +153,7 @@ def guardian_full_night(seed: int | None = 7, days: int = 3, shield_effectivenes
     implant = Implant(seed=seed)
     hospital = Hospital()
     phone = Phone()
-    shield = Shield(protects=implant.name, effectiveness=shield_effectiveness, rng=random.Random(shield_seed))
+    shield = Shield(protects=implant.name, effectiveness=shield_effectiveness, rng=random.Random(shield_seed), spy=spy)
     guardian = Guardian(hospital.encapsulation_key, shield)
 
     guardian.pair_with_implant(air, implant, oracle)
@@ -174,11 +177,12 @@ def guardian_full_night(seed: int | None = 7, days: int = 3, shield_effectivenes
         "sealed_sizes": [len(p) for p in phone.uploaded],
         "attack": report,
         "shield_effectiveness": shield_effectiveness,
+        "spy": spy,
     }
 
 
 def scenario_d_shield(levels: tuple[float, ...] = (0.0, 0.5, 0.75, 0.9, 0.99), trials: int = 1000,
-                      nights: int = 10, seed: int = 1) -> dict:
+                      nights: int = 10, seed: int = 1, spy: str = "independent") -> dict:
     """
     Scenario D: does the shield stop the recorder?
 
@@ -189,6 +193,9 @@ def scenario_d_shield(levels: tuple[float, ...] = (0.0, 0.5, 0.75, 0.9, 0.99), t
     To rebuild the LTK the attacker needs the implant's public key AND its
     Pairing Random. To read one night it also needs that night's LL_ENC_RSP
     and Data packets, all sent by the implant, so all of them can be jammed.
+
+    `spy` is how the spy's luck is spread (see devices/air.py). The default,
+    "independent", is the original (optimistic) model.
     """
     rng = random.Random(seed)
     hospital_key, _ = _hospital_keys()
@@ -197,7 +204,7 @@ def scenario_d_shield(levels: tuple[float, ...] = (0.0, 0.5, 0.75, 0.9, 0.99), t
         broken = nights_read = 0
         for _ in range(trials):
             oracle, air, implant = QuantumOracle(), Air(), Implant(seed=rng.randrange(1 << 30))
-            guardian = Guardian(hospital_key, Shield(implant.name, level, rng))
+            guardian = Guardian(hospital_key, Shield(implant.name, level, rng, spy=spy))
             guardian.pair_with_implant(air, implant, oracle)
             for day in range(1, nights + 1):
                 guardian.nightly_exchange(air, implant, day, seal=False)
@@ -209,7 +216,28 @@ def scenario_d_shield(levels: tuple[float, ...] = (0.0, 0.5, 0.75, 0.9, 0.99), t
             "pairings_broken_percent": round(100 * broken / trials, 1),
             "nights_read_percent": round(100 * nights_read / (trials * nights), 1),
         })
-    return {"name": "Scenario D - Guardian with radio shield", "trials": trials, "nights": nights, "rows": rows}
+    return {"name": "Scenario D - Guardian with radio shield", "trials": trials, "nights": nights, "spy": spy,
+            "rows": rows}
+
+
+def scenario_e_spy_position(levels: tuple[float, ...] = (0.5, 0.9, 0.99), trials: int = 1000,
+                            nights: int = 10, seed: int = 1) -> dict:
+    """
+    Scenario E: the same shield against spies with different luck.
+
+    Runs Scenario D once per spy model (independent, per_exchange,
+    fixed_position). On average every spy loses the same share of packets;
+    only how the losses are grouped changes. Shows how much of Scenario D's
+    good result came from the optimistic "independent" assumption.
+    """
+    by_spy = {spy: scenario_d_shield(levels, trials, nights, seed, spy)["rows"] for spy in SPY_MODELS}
+    rows = []
+    for i, level in enumerate(levels):
+        rows.append({"shield_effectiveness": level,
+                     **{spy: {k: by_spy[spy][i][k] for k in ("pairings_broken_percent", "nights_read_percent")}
+                        for spy in SPY_MODELS}})
+    return {"name": "Scenario E - where the spy stands", "trials": trials, "nights": nights,
+            "spies": list(SPY_MODELS), "rows": rows}
 
 
 _HOSPITAL_KEYS: list = []

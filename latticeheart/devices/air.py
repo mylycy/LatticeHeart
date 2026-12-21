@@ -7,10 +7,26 @@ simulated radio shield.
   Air     delivers every packet to the devices and, separately, keeps only
           what the spy's antenna managed to record.
   Shield  while on, makes some of the implant's packets unrecordable for the spy.
+
+How lucky the spy is can be modelled in three ways (`spy=`). In all three,
+the spy loses the same share of implant packets on average (`effectiveness`);
+what changes is whether those losses are spread out or come in blocks:
+
+  independent     each packet is a separate coin flip (the original model).
+                  OPTIMISTIC: the spy almost never gets all the packets it needs.
+  per_exchange    the coin is flipped once each time the shield turns on: the
+                  spy gets the whole exchange or none of it (a spy whose
+                  position or the radio conditions change from night to night).
+  fixed_position  the coin is flipped once, for good: the spy is either always
+                  jammed or never jammed (a spy that lives next door with a good
+                  antenna). PESSIMISTIC, and probably closest to a targeted attack.
 """
 import random
 
 from latticeheart.core.protocol import PDU, Transcript
+
+
+SPY_MODELS = ("independent", "per_exchange", "fixed_position")
 
 
 class Shield:
@@ -29,30 +45,43 @@ class Shield:
       - `effectiveness` stands for everything we cannot model here:
         distance, antennas (MIMO attackers can separate signals), power.
     The shield also only exists during exchanges the Guardian starts.
+
+    `spy` chooses how the spy's luck is spread (see the top of this file).
     """
 
-    def __init__(self, protects: str, effectiveness: float, rng: random.Random):
+    def __init__(self, protects: str, effectiveness: float, rng: random.Random, spy: str = "independent"):
         """Creates a shield that protects one device's packets with the given effectiveness (0 to 1)."""
         if not 0.0 <= effectiveness <= 1.0:
             raise ValueError("effectiveness must be between 0 and 1")
+        if spy not in SPY_MODELS:
+            raise ValueError(f"spy must be one of {SPY_MODELS}")
         self.protects = protects
         self.effectiveness = effectiveness
         self.rng = rng
+        self.spy = spy
         self.active = False
         self.activations = 0
+        # For per_exchange and fixed_position: does the spy lose the implant's packets right now?
+        self._spy_jammed = spy == "fixed_position" and rng.random() < effectiveness
 
     def on(self) -> None:
-        """Turns the shield on and counts the activation."""
+        """Turns the shield on and counts the activation (per_exchange: draws the spy's luck for this exchange)."""
         self.active = True
         self.activations += 1
+        if self.spy == "per_exchange":
+            self._spy_jammed = self.rng.random() < self.effectiveness
 
     def off(self) -> None:
         """Turns the shield off."""
         self.active = False
 
     def blocks(self, pdu: PDU) -> bool:
-        """Decides, packet by packet, whether the spy loses this packet."""
-        return self.active and pdu.sender == self.protects and self.rng.random() < self.effectiveness
+        """Decides whether the spy loses this packet."""
+        if not (self.active and pdu.sender == self.protects):
+            return False
+        if self.spy == "independent":
+            return self.rng.random() < self.effectiveness
+        return self._spy_jammed
 
 
 class Air:

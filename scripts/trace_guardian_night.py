@@ -12,11 +12,13 @@ Follows the whole Guardian flow with real device objects, step by step:
 Usage:
     python scripts/trace_guardian_night.py                       # shield 90% effective
     python scripts/trace_guardian_night.py --shield 0            # no shield, to compare
+    python scripts/trace_guardian_night.py --spy fixed_position  # a spy in a fixed spot (see devices/air.py)
     python scripts/trace_guardian_night.py --json guardian.json  # also save as JSON
 """
 import argparse
 import json
 
+from latticeheart.devices.air import SPY_MODELS
 from latticeheart.experiments.scenarios import guardian_full_night
 
 
@@ -41,16 +43,20 @@ def main() -> None:
     """Reads the options, runs the full Guardian flow and prints every step."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shield", type=float, default=0.9, help="shield effectiveness 0..1 (default 0.9)")
+    parser.add_argument("--spy", choices=SPY_MODELS, default="independent",
+                        help="how the spy's luck is spread (default independent)")
+    parser.add_argument("--shield-seed", type=int, default=1, help="randomness of the shield/spy (default 1)")
     parser.add_argument("--days", type=int, default=3, help="number of nights (default 3)")
     parser.add_argument("--seed", type=int, default=7, help="simulated patient (default 7)")
     parser.add_argument("--json", metavar="FILE", help="also save the trace as JSON")
     args = parser.parse_args()
 
-    result = guardian_full_night(seed=args.seed, days=args.days, shield_effectiveness=args.shield)
+    result = guardian_full_night(seed=args.seed, days=args.days, shield_effectiveness=args.shield,
+                                 shield_seed=args.shield_seed, spy=args.spy)
     air, attack = result["air"], result["attack"]
     jammed_ids = {id(p) for p in air.jammed}
 
-    print(f"Shield effectiveness: {args.shield:.0%}  (an assumption, see README)\n")
+    print(f"Shield effectiveness: {args.shield:.0%}  (an assumption, see README) | spy model: {args.spy}\n")
     print("STEP 1 - clinic: Guardian pairs with the implant, shield ON")
     for pdu in air.delivered.pdus:
         if pdu.session == 0:
@@ -84,6 +90,7 @@ def main() -> None:
     if args.json:
         data = {
             "shield_effectiveness": args.shield,
+            "spy": args.spy,
             "air": [
                 {"session": p.session, "name": p.name, "sender": p.sender, "bytes": p.size_bytes,
                  "in_the_clear": p.in_the_clear, "jammed": id(p) in jammed_ids, "payload_hex": p.payload.hex()}
