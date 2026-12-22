@@ -13,11 +13,12 @@ from latticeheart.experiments.scenarios import (
     scenario_c_years_same_key,
     scenario_d_shield,
     scenario_e_spy_position,
+    scenario_f_physical_radio,
 )
 
 
 def main() -> None:
-    """Runs scenarios A to E one after the other and prints each report."""
+    """Runs scenarios A to F one after the other and prints each report."""
     print("=" * 72)
     print("LatticeHeart - BLE pacemaker pairing vs a future quantum attacker (simulation)")
     print("=" * 72)
@@ -37,7 +38,10 @@ def main() -> None:
     e = scenario_e_spy_position()
     report.print_scenario_e(e)
 
-    report.print_conclusion(a, b, c, d, e)
+    f = scenario_f_physical_radio()
+    report.print_scenario_f(f)
+
+    report.print_conclusion(a, b, c, d, e, f)
 
 
 if __name__ == "__main__":

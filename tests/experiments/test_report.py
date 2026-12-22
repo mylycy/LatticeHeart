@@ -6,11 +6,12 @@ from latticeheart.experiments.scenarios import (
     scenario_c_years_same_key,
     scenario_d_shield,
     scenario_e_spy_position,
+    scenario_f_physical_radio,
 )
 
 
 def test_every_report_prints_its_scenario(capsys):
-    """Runs small versions of A-E and checks the headline of each printed section."""
+    """Runs small versions of A-F and checks the headline of each printed section."""
     a, b = scenario_a_today(seed=1), scenario_b_guardian(seed=1)
     c = scenario_c_years_same_key(years=1, checkpoints=(1,), seed=1)
     d = scenario_d_shield(levels=(0.0, 1.0), trials=5, nights=2)
@@ -20,9 +21,11 @@ def test_every_report_prints_its_scenario(capsys):
     report.print_scenario_d(d)
     e = scenario_e_spy_position(levels=(0.9,), trials=5, nights=2)
     report.print_scenario_e(e)
-    report.print_conclusion(a, b, c, d, e)
+    f = scenario_f_physical_radio(distances=(3.0,), jam_levels=(0.0,), body_losses=(25.0,), trials=3, nights=2)
+    report.print_scenario_f(f)
+    report.print_conclusion(a, b, c, d, e, f)
     out = capsys.readouterr().out
-    for text in ("SCENARIO A", "SCENARIO B", "SCENARIO C", "SCENARIO D", "SCENARIO E", "fixed good spot", "CONCLUSION",
+    for text in ("SCENARIO A", "SCENARIO B", "SCENARIO C", "SCENARIO D", "SCENARIO E", "fixed good spot", "SCENARIO F", "self-interference", "CONCLUSION",
                  "rebuilt the key", "could NOT rebuild the key", "365", "ASSUMPTION"):
         assert text in out
 

@@ -11,6 +11,7 @@ import run_detection
 import trace_attacks
 import trace_guardian_night
 import trace_one_night
+import trace_radio_night
 
 
 def run(module, monkeypatch, *args):
@@ -104,3 +105,15 @@ def test_final_table_markdown(monkeypatch, capsys, tmp_path):
     run(final_table, monkeypatch, "--json", str(path))
     assert "works:" in capsys.readouterr().out
     assert "table" in json.loads(path.read_text())
+
+
+def test_trace_radio_night_ordinary_vs_mimo_spy(monkeypatch, capsys, tmp_path):
+    """Ordinary receiver at default power: nothing recorded. MIMO spy with weak jamming: key rebuilt."""
+    run(trace_radio_night, monkeypatch, "--days", "2")
+    out = capsys.readouterr().out
+    assert "STEP 4" in out and "Could NOT rebuild the key" in out
+    path = tmp_path / "radio.json"
+    run(trace_radio_night, monkeypatch, "--cancel", "25", "--jam", "-10", "--days", "2", "--json", str(path))
+    data = json.loads(path.read_text())
+    assert data["ltk_recovered"] is True
+    assert len(data["decisions"]) == 10 and data["setup"]["spy_cancellation_db"] == 25.0

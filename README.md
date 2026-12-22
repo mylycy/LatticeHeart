@@ -38,13 +38,14 @@ The open research question is the last radio hop: **the implant to Guardian link
 | **C: years under one key** | One pairing, then a telemetry read every night for 10 years | Breaking **one** pairing exposes **all 3,650 nights** |
 | **D: Guardian + radio shield** | 1,000 simulated patients per shield level; clinic pairing + 10 nights | 50% shield: ~24% of pairings broken; 90%: ~1%; 99%: none (optimistic, see E) |
 | **E: where the spy stands** | Scenario D again with three spy models (same average packet loss) | Against a spy in a fixed good spot, a 90% shield leaves ~9-10% of patients fully exposed |
+| **F: physical radio** | Shield losses from power, distance, body loss and fading; ordinary vs MIMO spy | Ordinary spy: nothing at any distance. MIMO spy (25 dB): 5% of pairings at jam 0 dBm, 31% at -10 dBm. The Guardian needs 52-72 dB self-interference cancellation |
 
 How it works:
 
 - **Protocol model** (`core/protocol.py`): the three phases of BLE Secure Connections pairing, plus later encrypted connections, with real message order, sizes and clear/encrypted status.
 - **Synthetic telemetry** (`core/telemetry.py`): battery, heart rate, pacing percentage, lead impedance and arrhythmia episodes. These values are **made up** and do not come from any real patient or manufacturer.
 - **Devices** (`latticeheart/devices/`): `Implant`, `Guardian`, `Phone` and `Hospital` are real objects with their own keys and rules. The Guardian is read-only (it has no way to send commands), keeps the implant's LTK, turns the shield on for every exchange it starts and seals each reading with ML-KEM-768. The phone only carries sealed packets.
-- **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam. How the spy's luck is spread is a choice (`spy="independent"`, `"per_exchange"` or `"fixed_position"`).
+- **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam. How the spy's luck is spread is a choice (`spy="independent"`, `"per_exchange"` or `"fixed_position"`). `RadioShield` (`devices/radio.py`) instead decides each packet from power, distance, body loss and fading.
 - **The attacker** (`latticeheart/attacks/quantum_attacker.py`) only uses what was recorded over the air and from the phone's uploads. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
 
 ## Example: one night, step by step
@@ -403,9 +404,10 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt      # installs LatticeHeart itself + test tools
 
-python scripts/run_scenarios.py              # scenarios A-E and the conclusion
+python scripts/run_scenarios.py              # scenarios A-F and the conclusion
 python scripts/trace_one_night.py            # one night, step by step (--json trace.json to save)
 python scripts/trace_guardian_night.py       # the full Guardian flow (try --shield 0 or --spy fixed_position)
+python scripts/trace_radio_night.py          # physical shield, packet by packet (try --cancel 25 --jam -10)
 python scripts/trace_attacks.py              # each Phase 4 attack, step by step
 python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
 python scripts/run_detection.py              # Phase 5: rules vs AI
@@ -413,6 +415,128 @@ python scripts/final_table.py                # Phase 6: the final table and the 
 
 python -m pytest                             # run the tests
 python -m pytest --cov=latticeheart          # tests with a coverage report
+```
+
+## Scenario F: the shield with real radio physics
+
+Scenarios D and E use a guessed "effectiveness". Scenario F replaces it with a simple physical model (`latticeheart/devices/radio.py`): the implant's packet and the Guardian's jamming both travel to the spy, weakened by distance (log-distance path loss at 2.4 GHz), the chest (body loss) and fading (shadowing per exchange + Rayleigh per packet). The spy records a packet only if its signal-to-interference-plus-noise ratio (SINR) is at least 10 dB. The spy always stands in its best spot (the side of the implant away from the Guardian) with a 10 dB directional antenna. A **MIMO** spy, with several antennas, can cancel part of the jamming (Tippenhauer et al., 2013); we give it 25 dB.
+
+**All numbers are assumptions, not measurements.** Body loss is the most uncertain one, so it gets its own table.
+
+```
+$ python scripts/run_scenarios.py      (Scenario F part)
+SCENARIO F - SHIELD WITH A PHYSICAL RADIO MODEL
+========================================================================
+  300 simulated patients per cell, 10 nights each.
+  Assumptions: implant 0 dBm, body loss 25 dB, Guardian worn 0.3 m from the implant,
+  spy in its best spot (far side) with a 10 dB antenna, needs SINR >= 10 dB, fading: shadowing 4 dB + Rayleigh.
+
+  1) Without any shield, can the spy hear the implant?
+    distance | average SNR | packets recorded
+         1 m |     50.0 dB |           99.99%
+         3 m |     38.1 dB |           99.76%
+        10 m |     25.0 dB |           95.63%
+        30 m |     13.1 dB |           57.29%
+
+  2) Shield on, spy with ordinary receiver:
+        jam | distance | avg SINR | packets rec. | pairings broken | nights read
+    -10 dBm |      1 m | -12.2 dB |        1.39% |            0.3% |        0.0%
+    -10 dBm |      3 m | -14.0 dB |        0.94% |            0.0% |        0.0%
+    -10 dBm |     10 m | -14.7 dB |        0.83% |            0.0% |        0.0%
+    -10 dBm |     30 m | -14.9 dB |        0.59% |            0.0% |        0.0%
+      0 dBm |      1 m | -22.2 dB |         0.1% |            0.0% |        0.0%
+      0 dBm |      3 m | -24.0 dB |        0.07% |            0.0% |        0.0%
+      0 dBm |     10 m | -24.7 dB |        0.04% |            0.0% |        0.0%
+      0 dBm |     30 m | -24.9 dB |        0.04% |            0.0% |        0.0%
+     10 dBm |      1 m | -32.2 dB |        0.01% |            0.0% |        0.0%
+     10 dBm |      3 m | -34.0 dB |        0.01% |            0.0% |        0.0%
+     10 dBm |     10 m | -34.7 dB |        0.01% |            0.0% |        0.0%
+     10 dBm |     30 m | -34.9 dB |        0.01% |            0.0% |        0.0%
+
+  2) Shield on, spy with MIMO receiver, cancels 25 dB:
+        jam | distance | avg SINR | packets rec. | pairings broken | nights read
+    -10 dBm |      1 m |  12.8 dB |       62.05% |           46.0% |       19.3%
+    -10 dBm |      3 m |  11.0 dB |       54.57% |           30.7% |       11.1%
+    -10 dBm |     10 m |  10.2 dB |       49.96% |           28.0% |        8.9%
+    -10 dBm |     30 m |   8.3 dB |       33.31% |           14.0% |        2.5%
+      0 dBm |      1 m |   2.8 dB |       22.45% |            8.7% |        0.5%
+      0 dBm |      3 m |   1.0 dB |       17.21% |            5.3% |        0.3%
+      0 dBm |     10 m |   0.3 dB |       15.12% |            5.3% |        0.2%
+      0 dBm |     30 m |  -0.1 dB |       10.59% |            2.0% |        0.0%
+     10 dBm |      1 m |  -7.2 dB |        4.18% |            0.3% |        0.0%
+     10 dBm |      3 m |  -9.0 dB |        2.85% |            0.3% |        0.0%
+     10 dBm |     10 m |  -9.7 dB |         2.4% |            0.3% |        0.0%
+     10 dBm |     30 m |  -9.9 dB |        1.75% |            0.0% |        0.0%
+
+  3) How much of its own noise must the Guardian cancel to still hear the implant?
+    jam -10 dBm -> 51.9 dB of self-interference cancellation
+    jam   0 dBm -> 61.9 dB of self-interference cancellation
+    jam  10 dBm -> 71.9 dB of self-interference cancellation
+
+  4) The most uncertain number: body loss (spy at 3 m, jam 0 dBm)
+    body loss | spy receiver                   | avg SINR | pairings broken | nights read | Guardian must cancel
+        10 dB | ordinary receiver              |  -9.0 dB |            0.0% |        0.0% |              46.9 dB
+        10 dB | MIMO receiver, cancels 25 dB   |  16.0 dB |           59.0% |       34.6% |              46.9 dB
+        25 dB | ordinary receiver              | -24.0 dB |            0.0% |        0.0% |              61.9 dB
+        25 dB | MIMO receiver, cancels 25 dB   |   1.0 dB |            5.0% |        0.3% |              61.9 dB
+        35 dB | ordinary receiver              | -34.0 dB |            0.0% |        0.0% |              71.9 dB
+        35 dB | MIMO receiver, cancels 25 dB   |  -9.0 dB |            0.0% |        0.0% |              71.9 dB
+
+  Reading: distance barely matters, because the implant and the Guardian are
+  close together and the spy is far from both: their signals weaken together.
+  What decides is the margin between the jamming and the implant's signal.
+  An ordinary receiver is drowned out; a MIMO receiver that cancels 25 dB of
+  jamming wins back most of that margin. More jam power closes the gap, but
+  the Guardian then needs 60 to 70 dB of self-interference cancellation to
+  still hear the implant, which nobody has shown on a small BLE wearable.
+```
+
+In plain words:
+
+- **Distance barely matters.** The implant and the Guardian are close together and the spy is far from both, so their signals weaken together. Without a shield, the spy hears the implant from 10 m (and from 30 m about half the time).
+- **What decides is the margin** between the jamming and the implant's signal at the spy. An ordinary receiver is drowned out at every power we tried. A MIMO spy that cancels 25 dB wins back most of the margin: at -10 dBm it breaks 28-46% of pairings.
+- **More jam power closes the gap, but it has a price.** The Guardian must still hear the implant through its own noise: 52 to 72 dB of self-interference cancellation, which has never been shown on a small BLE wearable.
+- **Body loss swings everything.** An implant close to the skin (10 dB) gives the MIMO spy 59% of pairings at 0 dBm; a deep one (35 dB) gives it none, but then the Guardian needs 72 dB of cancellation.
+
+One patient, packet by packet, with a MIMO spy and weak jamming:
+
+```
+$ python scripts/trace_radio_night.py --cancel 25 --jam -10 --days 2
+========================================================================
+STEP 1 - Assumptions (all of them guesses, see devices/radio.py)
+========================================================================
+  implant power 0 dBm, body loss 25 dB
+  Guardian worn 0.3 m from the implant, jamming at -10 dBm
+  spy 3 m away on the far side, 10 dB antenna, cancels 25 dB of jamming, needs SINR >= 10 dB
+
+========================================================================
+STEP 2 - Average levels at the spy (before fading)
+========================================================================
+  implant's packet arrives at    -66.9 dBm
+  Guardian's jamming arrives at  -53.0 dBm
+  SNR with the shield OFF:        38.1 dB  (the spy hears everything)
+  SINR with the shield ON:        11.0 dB  (needs 10)
+  The Guardian must cancel 51.9 dB of its own noise to still hear the implant.
+
+========================================================================
+STEP 3 - Every packet the implant sent, as the spy saw it
+========================================================================
+  [pairing] Pairing Response   SINR   17.3 dB -> RECORDED by spy
+  [pairing] Public Key         SINR   11.0 dB -> RECORDED by spy
+  [pairing] Pairing Confirm    SINR    8.7 dB -> lost (jammed)
+  [pairing] Pairing Random     SINR   15.7 dB -> RECORDED by spy
+  [pairing] DHKey Check        SINR   15.4 dB -> RECORDED by spy
+  [pairing] Key Distribution   SINR   37.8 dB -> RECORDED by spy
+  [night 1] LL_ENC_RSP         SINR   -7.6 dB -> lost (jammed)
+  [night 1] Data               SINR   21.4 dB -> RECORDED by spy
+  [night 2] LL_ENC_RSP         SINR   22.8 dB -> RECORDED by spy
+  [night 2] Data               SINR   11.6 dB -> RECORDED by spy
+  Spy recorded 8 of 10 implant packets.
+
+========================================================================
+STEP 4 - Years later: the quantum attacker
+========================================================================
+  Rebuilt the key from the pairing. Nights read: 1 of 2.
 ```
 
 ## Project structure
@@ -423,9 +547,10 @@ LatticeHeart/
 ├── pyproject.toml              # package definition (pip install -e .)
 ├── requirements.txt
 ├── scripts/                    # what you run
-│   ├── run_scenarios.py        # scenarios A-E and the conclusion
+│   ├── run_scenarios.py        # scenarios A-F and the conclusion
 │   ├── trace_one_night.py      # one night: telemetry -> bytes -> radio -> attacker
 │   ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
+│   ├── trace_radio_night.py    # one patient with the physical shield, packet by packet (SINR at the spy)
 │   ├── trace_attacks.py        # each Phase 4 attack, step by step
 │   ├── generate_dataset.py     # labeled dataset (CSV) and a summary
 │   ├── run_detection.py        # Phase 5: rules vs per-patient AI vs global model
@@ -437,6 +562,7 @@ LatticeHeart/
 │   │   └── telemetry.py        #   synthetic daily pacemaker telemetry
 │   ├── devices/                # the characters, each with its own keys and rules
 │   │   ├── air.py              #   radio channel + spy's antenna, and the Shield
+│   │   ├── radio.py            #   physical shield: power, distance, body loss, fading, MIMO spy
 │   │   ├── implant.py          #   the pacemaker, unchanged
 │   │   ├── guardian.py         #   read-only post-quantum bridge
 │   │   ├── phone.py            #   only carries sealed packets
@@ -449,10 +575,10 @@ LatticeHeart/
 │   │   ├── dataset.py          #   labeled dataset, one row per patient per day
 │   │   └── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
 │   └── experiments/            # research scenarios and results
-│       ├── scenarios.py        #   scenarios A-E and the full Guardian flow (returns data, prints nothing)
+│       ├── scenarios.py        #   scenarios A-F and the full Guardian flow (returns data, prints nothing)
 │       ├── results.py          #   Phase 6: runs every experiment for the final table
 │       └── report.py           #   printing only
-└── tests/                      # 100 pytest tests (~99% coverage), same folders as latticeheart/
+└── tests/                      # 116 pytest tests (~99% coverage), same folders as latticeheart/
 ```
 
 ## Roadmap
@@ -467,6 +593,7 @@ LatticeHeart/
   - [x] ML-KEM-768 sealing from the Guardian to the hospital
   - [x] Scenario D: Guardian with a radio shield during every exchange
   - [x] Scenario E: the same shield against three spy models (independent, per exchange, fixed position)
+  - [x] Scenario F: physical radio model (distance, jam power, body loss, fading, MIMO spy)
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
 - [x] **Phase 6:** final results table (attack × protection layer)
@@ -478,7 +605,7 @@ LatticeHeart/
 - Telemetry and its binary layout are our own design, not any manufacturer's format.
 - Phase 4 attacks are simplified on purpose: battery cost per connection, the command format and the "normal" noise are our own choices. Because the data is synthetic, a detector that does well here has only shown it can learn **our** model, not real-world traffic.
 - Shor's algorithm is simulated with an oracle, as explained above.
-- **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power. Scenario D jams each packet independently, which is optimistic; Scenario E shows that a spy in a fixed good spot breaks about 100% minus the effectiveness of all pairings. Even the three spy models are simplifications of real radio physics (distance, fading, MIMO antennas). It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
+- **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power. Scenario D jams each packet independently, which is optimistic; Scenario E shows that a spy in a fixed good spot breaks about 100% minus the effectiveness of all pairings. Scenario F adds a physical model (path loss, body loss, shadowing, Rayleigh fading, a MIMO spy as a fixed number of dB cancelled), but every number in it is a textbook guess: no measurement, no real antenna patterns, no body model, and the shadowing of the two links is drawn independently. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
 
 ## Disclaimer
 

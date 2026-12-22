@@ -7,3 +7,4 @@ venv/
 .idea/
 data/
 *.egg-info/
+.coverage

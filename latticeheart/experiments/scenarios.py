@@ -15,6 +15,8 @@ report.py does the printing.
       the pairing and read nights, for different shield effectiveness?
   E - where the spy stands: Scenario D again with three spy models, to see
       how much depends on the spy's packet losses being spread out or grouped.
+  F - physical radio: the shield's losses come from power, distance and
+      fading (devices/radio.py) instead of a guessed effectiveness.
 
 guardian_full_night() runs the whole Guardian flow with device objects
 (implant, Guardian, phone, hospital) and is used by trace_guardian_night.py.
@@ -25,6 +27,13 @@ from latticeheart.core import crypto
 from latticeheart.attacks.quantum_attacker import QuantumAttacker
 from latticeheart.devices import Air, Guardian, Hospital, Implant, Phone, Shield
 from latticeheart.devices.air import SPY_MODELS
+from latticeheart.devices.radio import (
+    RadioSetup,
+    RadioShield,
+    guardian_self_cancel_needed_db,
+    mean_levels,
+    packet_capture_percent,
+)
 from latticeheart.core.protocol import (
     QuantumOracle,
     Transcript,
@@ -181,6 +190,27 @@ def guardian_full_night(seed: int | None = 7, days: int = 3, shield_effectivenes
     }
 
 
+def _shield_trials(make_shield, trials: int, nights: int, rng: random.Random) -> dict:
+    """
+    Repeats `trials` times: pair the Guardian with a fresh implant (shield on),
+    run `nights` nightly reads, then let the quantum attacker work on what its
+    antenna recorded. `make_shield(implant_name)` builds each patient's shield.
+    """
+    hospital_key, _ = _hospital_keys()
+    broken = nights_read = 0
+    for _ in range(trials):
+        oracle, air, implant = QuantumOracle(), Air(), Implant(seed=rng.randrange(1 << 30))
+        guardian = Guardian(hospital_key, make_shield(implant.name))
+        guardian.pair_with_implant(air, implant, oracle)
+        for day in range(1, nights + 1):
+            guardian.nightly_exchange(air, implant, day, seal=False)
+        report = QuantumAttacker(oracle).attack_radio(air.recorded, guardian.name, implant.name)
+        broken += report.ltk_recovered
+        nights_read += report.nights_read
+    return {"pairings_broken_percent": round(100 * broken / trials, 1),
+            "nights_read_percent": round(100 * nights_read / (trials * nights), 1)}
+
+
 def scenario_d_shield(levels: tuple[float, ...] = (0.0, 0.5, 0.75, 0.9, 0.99), trials: int = 1000,
                       nights: int = 10, seed: int = 1, spy: str = "independent") -> dict:
     """
@@ -198,24 +228,10 @@ def scenario_d_shield(levels: tuple[float, ...] = (0.0, 0.5, 0.75, 0.9, 0.99), t
     "independent", is the original (optimistic) model.
     """
     rng = random.Random(seed)
-    hospital_key, _ = _hospital_keys()
     rows = []
     for level in levels:
-        broken = nights_read = 0
-        for _ in range(trials):
-            oracle, air, implant = QuantumOracle(), Air(), Implant(seed=rng.randrange(1 << 30))
-            guardian = Guardian(hospital_key, Shield(implant.name, level, rng, spy=spy))
-            guardian.pair_with_implant(air, implant, oracle)
-            for day in range(1, nights + 1):
-                guardian.nightly_exchange(air, implant, day, seal=False)
-            report = QuantumAttacker(oracle).attack_radio(air.recorded, guardian.name, implant.name)
-            broken += report.ltk_recovered
-            nights_read += report.nights_read
-        rows.append({
-            "shield_effectiveness": level,
-            "pairings_broken_percent": round(100 * broken / trials, 1),
-            "nights_read_percent": round(100 * nights_read / (trials * nights), 1),
-        })
+        rows.append({"shield_effectiveness": level,
+                     **_shield_trials(lambda name: Shield(name, level, rng, spy=spy), trials, nights, rng)})
     return {"name": "Scenario D - Guardian with radio shield", "trials": trials, "nights": nights, "spy": spy,
             "rows": rows}
 
@@ -238,6 +254,64 @@ def scenario_e_spy_position(levels: tuple[float, ...] = (0.5, 0.9, 0.99), trials
                         for spy in SPY_MODELS}})
     return {"name": "Scenario E - where the spy stands", "trials": trials, "nights": nights,
             "spies": list(SPY_MODELS), "rows": rows}
+
+
+SPY_RECEIVERS = (
+    ("ordinary receiver", 0.0),
+    ("MIMO receiver, cancels 25 dB", 25.0),
+)
+
+
+def scenario_f_physical_radio(distances: tuple[float, ...] = (1.0, 3.0, 10.0, 30.0),
+                              jam_levels: tuple[float, ...] = (-10.0, 0.0, 10.0),
+                              body_losses: tuple[float, ...] = (10.0, 25.0, 35.0),
+                              base: RadioSetup | None = None, trials: int = 300, nights: int = 10,
+                              seed: int = 1) -> dict:
+    """
+    Scenario F: the shield with a physical radio model instead of a guess.
+
+    For each spy receiver (ordinary, MIMO), each jam power and each distance,
+    runs `trials` patients like Scenario D. The spy always stands in its best
+    spot (on the side of the implant away from the Guardian) with a 10 dB
+    directional antenna. A "no shield" row shows how far the spy can hear the
+    implant at all. Also reports how much self-interference cancellation the
+    Guardian needs to still hear the implant through its own noise, and
+    repeats the default case (3 m, jam 0 dBm) for several body losses.
+    """
+    base = base or RadioSetup(spy_antenna_gain_db=10.0)
+    rng = random.Random(seed)
+    no_shield = []
+    for d in distances:
+        setup = base.with_(spy_distance_m=d, jam_dbm=-300.0)
+        no_shield.append({"distance_m": d, "snr_db": mean_levels(setup)["snr_without_shield_db"],
+                          "packets_recorded_percent": packet_capture_percent(setup, seed=seed)})
+    receivers = []
+    for label, cancel in SPY_RECEIVERS:
+        rows = []
+        for jam in jam_levels:
+            for d in distances:
+                setup = base.with_(spy_distance_m=d, jam_dbm=jam, spy_cancellation_db=cancel)
+                rows.append({
+                    "jam_dbm": jam, "distance_m": d,
+                    "sinr_db": mean_levels(setup)["sinr_with_shield_db"],
+                    "packets_recorded_percent": packet_capture_percent(setup, seed=seed),
+                    **_shield_trials(lambda name, st=setup: RadioShield(name, st, rng), trials, nights, rng),
+                })
+        receivers.append({"receiver": label, "cancellation_db": cancel, "rows": rows})
+    self_cancel = [{"jam_dbm": jam, "needed_db": guardian_self_cancel_needed_db(base.with_(jam_dbm=jam))}
+                   for jam in jam_levels]
+    body = []  # the most uncertain number: how much the chest weakens the implant's signal
+    for loss in body_losses:
+        for label, cancel in SPY_RECEIVERS:
+            setup = base.with_(body_loss_db=loss, spy_cancellation_db=cancel)
+            body.append({"body_loss_db": loss, "receiver": label,
+                         "sinr_db": mean_levels(setup)["sinr_with_shield_db"],
+                         "packets_recorded_percent": packet_capture_percent(setup, seed=seed),
+                         "guardian_self_cancel_needed_db": guardian_self_cancel_needed_db(setup),
+                         **_shield_trials(lambda name, st=setup: RadioShield(name, st, rng), trials, nights, rng)})
+    return {"name": "Scenario F - shield with a physical radio model", "trials": trials, "nights": nights,
+            "setup": base, "no_shield": no_shield, "receivers": receivers, "guardian_self_cancel": self_cancel,
+            "body_loss": body}
 
 
 _HOSPITAL_KEYS: list = []

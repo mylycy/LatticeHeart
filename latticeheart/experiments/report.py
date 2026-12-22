@@ -108,7 +108,49 @@ def print_scenario_e(result: dict) -> None:
   100% minus the shield's effectiveness. The independent model hid this.""")
 
 
-def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None, e: dict | None = None) -> None:
+def print_scenario_f(result: dict) -> None:
+    """Prints Scenario F: the shield with a physical radio model."""
+    st = result["setup"]
+    print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
+    print(f"  {result['trials']} simulated patients per cell, {result['nights']} nights each.")
+    print(f"  Assumptions: implant {st.implant_tx_dbm:g} dBm, body loss {st.body_loss_db:g} dB, Guardian worn "
+          f"{st.guardian_offset_m:g} m from the implant,")
+    print(f"  spy in its best spot (far side) with a {st.spy_antenna_gain_db:g} dB antenna, needs SINR "
+          f">= {st.spy_required_sinr_db:g} dB, fading: shadowing {st.shadowing_sigma_db:g} dB + Rayleigh.\n")
+    print("  1) Without any shield, can the spy hear the implant?")
+    print(f"    {'distance':>8} | {'average SNR':>11} | {'packets recorded':>16}")
+    for row in result["no_shield"]:
+        print(f"    {row['distance_m']:>6g} m | {row['snr_db']:>8} dB | {row['packets_recorded_percent']:>15}%")
+    for rc in result["receivers"]:
+        print(f"\n  2) Shield on, spy with {rc['receiver']}:")
+        print(f"    {'jam':>7} | {'distance':>8} | {'avg SINR':>8} | {'packets rec.':>12} | "
+              f"{'pairings broken':>15} | {'nights read':>11}")
+        for row in rc["rows"]:
+            print(f"    {row['jam_dbm']:>3g} dBm | {row['distance_m']:>6g} m | {row['sinr_db']:>5} dB | "
+                  f"{row['packets_recorded_percent']:>11}% | {row['pairings_broken_percent']:>14}% | "
+                  f"{row['nights_read_percent']:>10}%")
+    print("\n  3) How much of its own noise must the Guardian cancel to still hear the implant?")
+    for row in result["guardian_self_cancel"]:
+        print(f"    jam {row['jam_dbm']:>3g} dBm -> {row['needed_db']} dB of self-interference cancellation")
+    print("\n  4) The most uncertain number: body loss (spy at 3 m, jam 0 dBm)")
+    print(f"    {'body loss':>9} | {'spy receiver':<30} | {'avg SINR':>8} | {'pairings broken':>15} | "
+          f"{'nights read':>11} | {'Guardian must cancel':>20}")
+    for row in result["body_loss"]:
+        print(f"    {row['body_loss_db']:>6g} dB | {row['receiver']:<30} | {row['sinr_db']:>5} dB | "
+              f"{row['pairings_broken_percent']:>14}% | {row['nights_read_percent']:>10}% | "
+              f"{row['guardian_self_cancel_needed_db']:>17} dB")
+    print("""
+  Reading: distance barely matters, because the implant and the Guardian are
+  close together and the spy is far from both: their signals weaken together.
+  What decides is the margin between the jamming and the implant's signal.
+  An ordinary receiver is drowned out; a MIMO receiver that cancels 25 dB of
+  jamming wins back most of that margin. More jam power closes the gap, but
+  the Guardian then needs 60 to 70 dB of self-interference cancellation to
+  still hear the implant, which nobody has shown on a small BLE wearable.""")
+
+
+def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None, e: dict | None = None,
+                     f: dict | None = None) -> None:
     """Prints a one-line summary of every scenario and the overall conclusion."""
     print(f"\n{LINE}\nCONCLUSION\n{LINE}")
     last = c["rows"][-1] if c["rows"] else None
@@ -127,6 +169,11 @@ def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None, e: dict |
             fixed = row["fixed_position"]
             print(f"  Scenario E, shield {row['shield_effectiveness']:.0%}, spy in a fixed good spot: "
                   f"{fixed['pairings_broken_percent']}% pairings broken, {fixed['nights_read_percent']}% nights read")
+    if f:
+        for rc in f["receivers"]:
+            row = next((r for r in rc["rows"] if r["jam_dbm"] == 0.0 and r["distance_m"] == 3.0), rc["rows"][0])
+            print(f"  Scenario F, jam {row['jam_dbm']:g} dBm, spy at {row['distance_m']:g} m, {rc['receiver']}: "
+                  f"{row['pairings_broken_percent']}% pairings broken, {row['nights_read_percent']}% nights read")
     print("""
   The Guardian protects the hospital leg with ML-KEM. The implant leg still
   uses ECDH: only the shield can keep the recorder from getting what Shor
