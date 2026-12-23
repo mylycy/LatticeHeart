@@ -362,6 +362,57 @@ STEP 4 - does it fit on a small chip?
 - **Zero false alarms is a property of our synthetic data**, not a result about real patients. Real days are messier.
 - Nothing detects the **passive recorder**: only the shield works against it.
 
+## Where the AI runs: Guardian, phone or cloud
+
+The per-patient AI gives the same answers wherever it runs. What changes is **when** it gets each day's data, whether the automatic shield can be turned on in time, and where the health data ends up. `scripts/compare_ai_placement.py` replays the AI's own alerts from Phase 5 as if it ran in each place:
+
+- **Guardian:** it reads the implant every night, so it always has the data and sees the radio live.
+- **Phone:** it gets the data only on nights it is near the Guardian, and it would have to open the sealed packets, so health data would sit unsealed on the phone.
+- **Cloud:** it needs the phone near **and** online; its order to turn on the shield has to come back the same way.
+
+The link chances (phone near 90% of nights, internet 95%, a 1% chance per night of a 3-7 day outage) are guesses. Change them with `--phone-near`, `--internet` and `--outage`.
+
+```
+$ python scripts/compare_ai_placement.py
+STEP 1 - dataset: 18250 days; the per-patient AI checked 7625 test days
+STEP 2 - 306 active attacks in the test days; the AI caught 268 of them
+         example: patient 26, replay, days 77-77, AI alerted on day 77
+         example: patient 26, fake_pairing, days 94-94, AI alerted on day 94
+         example: patient 26, replay, days 124-124, AI alerted on day 124
+
+STEP 3 - link guesses: phone near the Guardian 90% of nights, internet 95%,
+         1% chance per night of a 3-7 day outage (trip, lost phone)
+
+STEP 4 - the same alerts, depending on where the AI runs
+
+                                               On the Guardian      On the phone      In the cloud
+  alert + shield the same night                         100.0%             86.2%             81.0%
+  average delay (nights)                                   0.0              0.23              0.31
+  worst delay (nights)                                       0                 5                 5
+  alert only after the attack ended                       0.0%             13.8%             19.0%
+  alert never arrived                                        0                 0                 0
+  health data leaving Guardian (B/year)                    411             17520             17520
+  health data unsealed outside Guardian                     no               yes               yes
+  works without internet                                   yes               yes                no
+  sees the radio live (seconds)                            yes                no                no
+
+STEP 5 - does the per-patient AI fit on a small chip? (estimate from counting operations)
+
+  model 96 B + learning days 2880 B + re-learning days 168 B = 3144 B of memory at most
+  daily check: 48 operations; learning once: about 43,200 chip cycles
+
+  nRF52840 (mid-range Bluetooth chip)    AI uses 1.2% of 256 KB memory, daily check 10.5 us, learning 0.68 ms
+                                         (the big global model would need 86.9% of that memory)
+  nRF52805 (smallest Bluetooth chip)     AI uses 12.79% of 24 KB memory, daily check 10.5 us, learning 0.68 ms
+                                         (the big global model would need 926.4% of that memory)
+```
+
+**What this shows:**
+
+- Most simulated attacks last **one night**, so any delay means the alert, and the shield, comes after the attack is over. On the Guardian that never happens; on the phone it happens about 14% of the time, in the cloud about 19%. With a less reliable phone (`--phone-near 0.6 --internet 0.8`) it goes up to 44% and 53%.
+- The per-patient AI needs about **3 KB of memory** at most and a few microseconds a day, so it fits even the smallest Bluetooth chip. The global Isolation Forest does not fit that chip at all. The chip numbers are estimates from counting operations, not measurements on hardware.
+- The cloud option sends the same daily numbers the hospital already gets, plus the radio counts; the real cost of the phone option is that the data is no longer sealed.
+
 ## Phase 6: the final table
 
 `scripts/final_table.py` runs every experiment and puts the results side by side. Each column adds one layer on top of the previous one. "Does it work?" depends only on the implant (open vs closed pairing), never on the Guardian, which is read-only. Shield effectiveness is **assumed** to be 90%; run `python scripts/final_table.py --shield 0.5` to see a weaker shield.
@@ -411,6 +462,7 @@ python scripts/trace_radio_night.py          # physical shield, packet by packet
 python scripts/trace_attacks.py              # each Phase 4 attack, step by step
 python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
 python scripts/run_detection.py              # Phase 5: rules vs AI
+python scripts/compare_ai_placement.py       # where the AI runs: Guardian, phone or cloud
 python scripts/final_table.py                # Phase 6: the final table and the answer
 
 python -m pytest                             # run the tests
@@ -554,6 +606,7 @@ LatticeHeart/
 │   ├── trace_attacks.py        # each Phase 4 attack, step by step
 │   ├── generate_dataset.py     # labeled dataset (CSV) and a summary
 │   ├── run_detection.py        # Phase 5: rules vs per-patient AI vs global model
+│   ├── compare_ai_placement.py # where the AI runs: Guardian, phone or cloud, and the chip estimate
 │   └── final_table.py          # Phase 6: final table and the answer
 ├── latticeheart/               # the simulator itself
 │   ├── core/                   # building blocks
@@ -573,12 +626,13 @@ LatticeHeart/
 │   ├── detection/              # how the Guardian notices attacks
 │   │   ├── monitor.py          #   what the Guardian's radio observes
 │   │   ├── dataset.py          #   labeled dataset, one row per patient per day
-│   │   └── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
+│   │   ├── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
+│   │   └── placement.py        #   where the AI runs (delays, data exposure) and the chip estimate
 │   └── experiments/            # research scenarios and results
 │       ├── scenarios.py        #   scenarios A-F and the full Guardian flow (returns data, prints nothing)
 │       ├── results.py          #   Phase 6: runs every experiment for the final table
 │       └── report.py           #   printing only
-└── tests/                      # 116 pytest tests (~99% coverage), same folders as latticeheart/
+└── tests/                      # 124 pytest tests (~99% coverage), same folders as latticeheart/
 ```
 
 ## Roadmap
@@ -596,6 +650,7 @@ LatticeHeart/
   - [x] Scenario F: physical radio model (distance, jam power, body loss, fading, MIMO spy)
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
+  - [x] Where the AI runs: Guardian vs phone vs cloud, and whether it fits a small chip
 - [x] **Phase 6:** final results table (attack × protection layer)
 
 ## Known simplifications
@@ -606,6 +661,7 @@ LatticeHeart/
 - Phase 4 attacks are simplified on purpose: battery cost per connection, the command format and the "normal" noise are our own choices. Because the data is synthetic, a detector that does well here has only shown it can learn **our** model, not real-world traffic.
 - Shor's algorithm is simulated with an oracle, as explained above.
 - **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power. Scenario D jams each packet independently, which is optimistic; Scenario E shows that a spy in a fixed good spot breaks about 100% minus the effectiveness of all pairings. Scenario F adds a physical model (path loss, body loss, shadowing, Rayleigh fading, a MIMO spy as a fixed number of dB cancelled), but every number in it is a textbook guess: no measurement, no real antenna patterns, no body model, and the shadowing of the two links is drawn independently. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
+- **Where the AI runs** uses guessed link chances and treats each night as one moment. The chip estimate counts operations instead of measuring a real chip, and leaves out what else the Guardian's chip must run (Bluetooth, ML-KEM).
 
 ## Disclaimer
 

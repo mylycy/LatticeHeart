@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+import compare_ai_placement
 import final_table
 import generate_dataset
 import run_scenarios
@@ -117,3 +118,15 @@ def test_trace_radio_night_ordinary_vs_mimo_spy(monkeypatch, capsys, tmp_path):
     data = json.loads(path.read_text())
     assert data["ltk_recovered"] is True
     assert len(data["decisions"]) == 10 and data["setup"]["spy_cancellation_db"] == 25.0
+
+
+def test_compare_ai_placement_small(monkeypatch, capsys, tmp_path):
+    """python compare_ai_placement.py with a small dataset prints every step and saves JSON."""
+    path = tmp_path / "placement.json"
+    run(compare_ai_placement, monkeypatch, "--patients", "4", "--days", "120", "--phone-near", "0.5",
+        "--json", str(path))
+    data = json.loads(path.read_text())
+    assert set(data["placement"]["places"]) == {"guardian", "phone", "cloud"}
+    out = capsys.readouterr().out
+    assert "STEP 5" in out and "nRF52805" in out
+    assert compare_ai_placement.yes_no(True) == "yes" and compare_ai_placement.yes_no(False) == "no"
