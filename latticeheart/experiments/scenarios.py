@@ -17,6 +17,8 @@ report.py does the printing.
       how much depends on the spy's packet losses being spread out or grouped.
   F - physical radio: the shield's losses come from power, distance and
       fading (devices/radio.py) instead of a guessed effectiveness.
+  G - frequency hopping: four kinds of spy try to follow the BLE channel
+      jumps (devices/hopping.py), with and without the shield.
 
 guardian_full_night() runs the whole Guardian flow with device objects
 (implant, Guardian, phone, hospital) and is used by trace_guardian_night.py.
@@ -27,6 +29,10 @@ from latticeheart.core import crypto
 from latticeheart.attacks.quantum_attacker import QuantumAttacker
 from latticeheart.devices import Air, Guardian, Hospital, Implant, Phone, Shield
 from latticeheart.devices.air import SPY_MODELS
+from latticeheart.devices.hopping import (
+    SPY_MODELS as HOPPING_SPIES, Connection, follow_delay_ms, jam_power_saving_db, night_packets,
+    pairing_packets, spy_on_connection,
+)
 from latticeheart.devices.radio import (
     RadioSetup,
     RadioShield,
@@ -312,6 +318,58 @@ def scenario_f_physical_radio(distances: tuple[float, ...] = (1.0, 3.0, 10.0, 30
     return {"name": "Scenario F - shield with a physical radio model", "trials": trials, "nights": nights,
             "setup": base, "no_shield": no_shield, "receivers": receivers, "guardian_self_cancel": self_cancel,
             "body_loss": body}
+
+
+def scenario_g_hopping(spies: tuple[str, ...] = HOPPING_SPIES, channel_counts: tuple[int, ...] = (37, 10),
+                       trials: int = 1000, nights: int = 10, csa: int = 2, seed: int = 1,
+                       shield_setup: RadioSetup | None = None) -> dict:
+    """
+    Scenario G: BLE frequency hopping against four kinds of spy.
+
+    Each trial is one patient: a clinic pairing, then `nights` nightly reads,
+    each a new connection with new random hop parameters. For each spy model
+    and channel map size (37 = all channels; 10 = many channels blocked by
+    Wi-Fi), it counts pairings broken (both public keys and both random
+    values recorded), nights recorded (LL_ENC_REQ/RSP and at least one telemetry packet) and
+    nights readable later (pairing broken AND night recorded). Run once with
+    no shield and once with the Guardian jamming only the current channel
+    (default: the Scenario F MIMO spy, jam 0 dBm, 3 m).
+    Also reports how long a one-dongle spy needs to start following.
+    """
+    shield_setup = shield_setup or RadioSetup(spy_antenna_gain_db=10.0, spy_cancellation_db=25.0)
+    rng = random.Random(seed)
+    rows = []
+    for shield_on in (False, True):
+        for channels in channel_counts:
+            for model in spies:
+                broken = nights_recorded = readable = 0
+                for _ in range(trials):
+                    shield = RadioShield("Implant", shield_setup, rng) if shield_on else None
+
+                    def run(packets, session):
+                        """One connection past the spy, with the shield on for its duration."""
+                        if shield:
+                            shield.on()
+                        conn = Connection.random(rng, channels, csa)
+                        return spy_on_connection(conn, packets, model, rng, shield, session).success
+
+                    pairing_ok = run(pairing_packets(), 0)
+                    broken += pairing_ok
+                    for night in range(1, nights + 1):
+                        got = run(night_packets(), night)
+                        nights_recorded += got
+                        readable += got and pairing_ok
+                total_nights = trials * nights
+                rows.append({"shield": shield_on, "channels": channels, "spy": model,
+                             "pairings_broken_percent": round(100 * broken / trials, 1),
+                             "nights_recorded_percent": round(100 * nights_recorded / total_nights, 1),
+                             "nights_readable_later_percent": round(100 * readable / total_nights, 1)})
+    delays = sorted(d for d in (follow_delay_ms(Connection.random(rng, 37, csa), rng) for _ in range(trials))
+                    if d is not None)
+    return {"name": "Scenario G - frequency hopping", "trials": trials, "nights": nights, "csa": csa,
+            "shield_setup": shield_setup, "rows": rows,
+            "one_dongle_follow_delay_ms": {"median": delays[len(delays) // 2], "p90": delays[int(len(delays) * 0.9)]},
+            "jam_power_saving_db": {c: jam_power_saving_db(c) for c in channel_counts}}
 
 
 _HOSPITAL_KEYS: list = []

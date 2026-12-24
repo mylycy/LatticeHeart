@@ -44,3 +44,18 @@ def test_guardian_full_night_logs_shield_on_and_off_in_pairs():
     log = guardian_full_night(seed=3, days=2)["guardian_log"]
     states = [line for line in log if line.startswith("shield")]
     assert states == ["shield ON", "shield OFF"] * 3
+
+
+def test_scenario_g_hopping_does_not_hide_from_good_spies():
+    """Without a shield, three sniffers and a wideband radio record everything; a parked radio gets no pairing."""
+    from latticeheart.experiments.scenarios import scenario_g_hopping
+    r = scenario_g_hopping(channel_counts=(37,), trials=60, nights=3)
+    rows = {(row["shield"], row["spy"]): row for row in r["rows"]}
+    for spy in ("three_dongles", "wideband"):
+        assert rows[(False, spy)]["pairings_broken_percent"] == 100.0
+        assert rows[(False, spy)]["nights_readable_later_percent"] == 100.0
+        assert rows[(True, spy)]["pairings_broken_percent"] < 100.0
+    assert rows[(False, "parked")]["pairings_broken_percent"] == 0.0
+    assert 10 < rows[(False, "one_dongle")]["pairings_broken_percent"] < 60
+    assert r["jam_power_saving_db"] == {37: 15.7}
+    assert 1000 < r["one_dongle_follow_delay_ms"]["median"] < 10000

@@ -149,8 +149,46 @@ def print_scenario_f(result: dict) -> None:
   still hear the implant, which nobody has shown on a small BLE wearable.""")
 
 
+HOPPING_SPY_LABELS = {
+    "one_dongle": "1 cheap sniffer",
+    "three_dongles": "3 cheap sniffers",
+    "parked": "radio parked on 1 channel",
+    "wideband": "wideband radio (all 80 MHz)",
+}
+
+
+def print_scenario_g(result: dict) -> None:
+    """Prints Scenario G: frequency hopping against four kinds of spy."""
+    print(f"\n{LINE}\n{result['name'].upper()}\n{LINE}")
+    print(f"  {result['trials']} simulated patients per row, a clinic pairing + {result['nights']} nights each,")
+    print(f"  Channel Selection Algorithm #{result['csa']}, new random hop parameters for every connection.")
+    st = result["shield_setup"]
+    print(f"  Shield: the Guardian jams only the current channel; spy with a {st.spy_cancellation_db:g} dB MIMO "
+          f"receiver, jam {st.jam_dbm:g} dBm, {st.spy_distance_m:g} m.\n")
+    print(f"    {'shield':>6} | {'channels':>8} | {'spy':<28} | {'pairings broken':>15} | {'nights recorded':>15} | "
+          f"{'readable later':>14}")
+    for row in result["rows"]:
+        print(f"    {'on' if row['shield'] else 'off':>6} | {row['channels']:>8} | {HOPPING_SPY_LABELS[row['spy']]:<28} | "
+              f"{row['pairings_broken_percent']:>14}% | {row['nights_recorded_percent']:>14}% | "
+              f"{row['nights_readable_later_percent']:>13}%")
+    delay = result["one_dongle_follow_delay_ms"]
+    print(f"\n  A single sniffer that missed the start needs {delay['median'] / 1000:.1f} s (median; 90% within "
+          f"{delay['p90'] / 1000:.1f} s) to start following.")
+    for channels, saving in result["jam_power_saving_db"].items():
+        print(f"  Jamming only the current channel instead of all {channels}: {saving} dB less total noise power "
+              f"({10 ** (saving / 10):.0f}x).")
+    print("""
+  Reading: hopping is not a defense. Its parameters travel in the clear at
+  the start of every connection, so three cheap sniffers, or one wideband
+  radio, record everything. A single sniffer gets about 1 connection in 3:
+  when it misses the start it also misses the keys and the session nonces,
+  which come in the first packets. What hopping DOES give the Guardian is
+  aim: it knows every next channel, so its shield only has to cover 2 MHz at
+  a time, with the same protection as jamming the whole band.""")
+
+
 def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None, e: dict | None = None,
-                     f: dict | None = None) -> None:
+                     f: dict | None = None, g: dict | None = None) -> None:
     """Prints a one-line summary of every scenario and the overall conclusion."""
     print(f"\n{LINE}\nCONCLUSION\n{LINE}")
     last = c["rows"][-1] if c["rows"] else None
@@ -174,6 +212,12 @@ def print_conclusion(a: dict, b: dict, c: dict, d: dict | None = None, e: dict |
             row = next((r for r in rc["rows"] if r["jam_dbm"] == 0.0 and r["distance_m"] == 3.0), rc["rows"][0])
             print(f"  Scenario F, jam {row['jam_dbm']:g} dBm, spy at {row['distance_m']:g} m, {rc['receiver']}: "
                   f"{row['pairings_broken_percent']}% pairings broken, {row['nights_read_percent']}% nights read")
+    if g:
+        for row in g["rows"]:
+            if row["channels"] == g["rows"][0]["channels"] and row["spy"] in ("three_dongles", "wideband"):
+                print(f"  Scenario G, {HOPPING_SPY_LABELS[row['spy']]}, shield {'on' if row['shield'] else 'off'}: "
+                      f"{row['pairings_broken_percent']}% pairings broken, "
+                      f"{row['nights_readable_later_percent']}% nights readable later")
     print("""
   The Guardian protects the hospital leg with ML-KEM. The implant leg still
   uses ECDH: only the shield can keep the recorder from getting what Shor

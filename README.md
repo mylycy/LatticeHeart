@@ -39,6 +39,7 @@ The open research question is the last radio hop: **the implant to Guardian link
 | **D: Guardian + radio shield** | 1,000 simulated patients per shield level; clinic pairing + 10 nights | 50% shield: ~24% of pairings broken; 90%: ~1%; 99%: none (optimistic, see E) |
 | **E: where the spy stands** | Scenario D again with three spy models (same average packet loss) | Against a spy in a fixed good spot, a 90% shield leaves ~9-10% of patients fully exposed |
 | **F: physical radio** | Shield losses from power, distance, body loss and fading; ordinary vs MIMO spy | Ordinary spy: nothing at any distance. MIMO spy (25 dB): 5% of pairings at jam 0 dBm, 31% at -10 dBm. The Guardian needs 52-72 dB self-interference cancellation |
+| **G: frequency hopping** | BLE channel jumps (CSA #2) against 4 spies: 1 or 3 cheap sniffers, a parked radio, a wideband radio | Hopping hides nothing: 3 sniffers or a wideband radio record 100% without shield; 1 sniffer about 1/3. The shield only needs the current channel (15.7 dB less power) |
 
 How it works:
 
@@ -455,10 +456,11 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt      # installs LatticeHeart itself + test tools
 
-python scripts/run_scenarios.py              # scenarios A-F and the conclusion
+python scripts/run_scenarios.py              # scenarios A-G and the conclusion
 python scripts/trace_one_night.py            # one night, step by step (--json trace.json to save)
 python scripts/trace_guardian_night.py       # the full Guardian flow (try --shield 0 or --spy fixed_position)
 python scripts/trace_radio_night.py          # physical shield, packet by packet (try --cancel 25 --jam -10)
+python scripts/trace_hopping.py              # one connection: channel jumps and four spies (try --shield --cancel 25)
 python scripts/trace_attacks.py              # each Phase 4 attack, step by step
 python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
 python scripts/run_detection.py              # Phase 5: rules vs AI
@@ -591,6 +593,111 @@ STEP 4 - Years later: the quantum attacker
   Rebuilt the key from the pairing. Nights read: 1 of 2.
 ```
 
+## Scenario G: can a spy follow the frequency hopping?
+
+A BLE connection jumps to another of its 37 data channels at every connection event (every 30 ms here). Both sides compute the next channel with a public rule, the Channel Selection Algorithm (`devices/hopping.py` implements CSA #1 and CSA #2, checked against the sample data in the Bluetooth Core Specification). The rule's inputs are sent **in the clear** in the CONNECT_IND packet that starts the connection.
+
+The recorder needs specific packets: at the clinic pairing, both public keys (3 packets each at 27 bytes) and both Pairing Random values; on each night, LL_ENC_REQ and LL_ENC_RSP (the random halves that turn the LTK into that night's session key) plus at least one telemetry packet. Four spies, all receive-only:
+
+| Spy | What it does |
+|---|---|
+| 1 cheap sniffer | listens on one advertising channel, catches CONNECT_IND 1 time in 3; otherwise parks on a data channel and works out the jumps after 3 sightings |
+| 3 cheap sniffers | one per advertising channel: always catches CONNECT_IND and follows |
+| radio parked on 1 channel | never follows (the naive case) |
+| wideband radio | records all 80 MHz at once |
+
+```
+$ python scripts/run_scenarios.py      # Scenario G part
+========================================================================
+SCENARIO G - FREQUENCY HOPPING
+========================================================================
+  1000 simulated patients per row, a clinic pairing + 10 nights each,
+  Channel Selection Algorithm #2, new random hop parameters for every connection.
+  Shield: the Guardian jams only the current channel; spy with a 25 dB MIMO receiver, jam 0 dBm, 3 m.
+
+    shield | channels | spy                          | pairings broken | nights recorded | readable later
+       off |       37 | 1 cheap sniffer              |           34.8% |           33.0% |          11.2%
+       off |       37 | 3 cheap sniffers             |          100.0% |          100.0% |         100.0%
+       off |       37 | radio parked on 1 channel    |            0.0% |            0.5% |           0.0%
+       off |       37 | wideband radio (all 80 MHz)  |          100.0% |          100.0% |         100.0%
+       off |       10 | 1 cheap sniffer              |           31.2% |           36.1% |          11.0%
+       off |       10 | 3 cheap sniffers             |          100.0% |          100.0% |         100.0%
+       off |       10 | radio parked on 1 channel    |            0.0% |            4.4% |           0.0%
+       off |       10 | wideband radio (all 80 MHz)  |          100.0% |          100.0% |         100.0%
+        on |       37 | 1 cheap sniffer              |            0.5% |            4.5% |           0.0%
+        on |       37 | 3 cheap sniffers             |            0.9% |           13.2% |           0.1%
+        on |       37 | radio parked on 1 channel    |            0.0% |            0.0% |           0.0%
+        on |       37 | wideband radio (all 80 MHz)  |            1.5% |           12.9% |           0.2%
+        on |       10 | 1 cheap sniffer              |            0.6% |            4.6% |           0.0%
+        on |       10 | 3 cheap sniffers             |            1.5% |           13.4% |           0.2%
+        on |       10 | radio parked on 1 channel    |            0.0% |            0.3% |           0.0%
+        on |       10 | wideband radio (all 80 MHz)  |            1.1% |           13.4% |           0.1%
+
+  A single sniffer that missed the start needs 2.9 s (median; 90% within 6.0 s) to start following.
+  Jamming only the current channel instead of all 37: 15.7 dB less total noise power (37x).
+  Jamming only the current channel instead of all 10: 10.0 dB less total noise power (10x).
+
+  Reading: hopping is not a defense. Its parameters travel in the clear at
+  the start of every connection, so three cheap sniffers, or one wideband
+  radio, record everything. A single sniffer gets about 1 connection in 3:
+  when it misses the start it also misses the keys and the session nonces,
+  which come in the first packets. What hopping DOES give the Guardian is
+  aim: it knows every next channel, so its shield only has to cover 2 MHz at
+  a time, with the same protection as jamming the whole band.
+```
+
+**What this shows:**
+
+- **Hopping is not a defense.** Three cheap sniffers, or one wideband radio, record 100% without a shield. Even a single sniffer gets about a third of pairings and nights.
+- **The start of a connection is what matters.** The keys and session nonces come in the first packets, and a lone sniffer that missed CONNECT_IND needs about 3 seconds to start following. By then the important packets are gone.
+- **Hopping gives the Guardian aim.** The Guardian is the central side: it chose the hop parameters and knows every next channel, so its shield covers only the current 2 MHz. That is 15.7 dB (37 times) less total noise power than jamming the whole band, for the same protection.
+- With the shield on, the MIMO spy breaks 1-1.5% of pairings here, compared with about 5% in Scenario F. The difference is that the public key now takes 3 packets, and the spy needs all of them. With Data Length Extension (long packets) the key fits in one packet and the number goes back towards Scenario F.
+
+One connection, event by event:
+
+```
+$ python scripts/trace_hopping.py --spy one_dongle --spy three_dongles
+STEP 1 - the Guardian opens the connection (CONNECT_IND, in the clear, on advertising channel 39)
+         Access Address 0xF06D3FEF, hop increment 12, interval 30 ms, 37 channels in use, CSA #2
+         Anyone who hears this packet can compute every next channel.
+
+STEP 2 - channel of each connection event (nightly read)
+          0 22 25 13  8 35 22 19  1 12  9
+
+STEP 3 - what each spy records (* = the recorder needs this packet, D = health data)
+
+  1 cheap sniffer: missed CONNECT_IND, the connection ended before it could work out the jumps
+    event  2 ch 25 | spy on   3 | * Guardian LL_ENC_REQ         -> missed
+    event  2 ch 25 | spy on   3 | * Implant  LL_ENC_RSP         -> missed
+    event  3 ch 13 | spy on   3 |   Implant  LL_START_ENC_REQ   -> missed
+    event  4 ch  8 | spy on   3 |   Guardian LL_START_ENC_RSP   -> missed
+    event  5 ch 35 | spy on   3 |   Guardian Read request       -> missed
+    event  5 ch 35 | spy on   3 | D Implant  Telemetry 1/6      -> missed
+    event  6 ch 22 | spy on   3 | D Implant  Telemetry 2/6      -> missed
+    event  7 ch 19 | spy on   3 | D Implant  Telemetry 3/6      -> missed
+    event  8 ch  1 | spy on   3 | D Implant  Telemetry 4/6      -> missed
+    event  9 ch 12 | spy on   3 | D Implant  Telemetry 5/6      -> missed
+    event 10 ch  9 | spy on   3 | D Implant  Telemetry 6/6      -> missed
+    => not enough (needed packets missed: 2, jammed: 0, health data packets recorded: 0/6)
+
+  3 cheap sniffers: caught CONNECT_IND, follows from event 0
+    event  2 ch 25 | spy on all | * Guardian LL_ENC_REQ         -> recorded
+    event  2 ch 25 | spy on all | * Implant  LL_ENC_RSP         -> recorded
+    event  3 ch 13 | spy on all |   Implant  LL_START_ENC_REQ   -> recorded
+    event  4 ch  8 | spy on all |   Guardian LL_START_ENC_RSP   -> recorded
+    event  5 ch 35 | spy on all |   Guardian Read request       -> recorded
+    event  5 ch 35 | spy on all | D Implant  Telemetry 1/6      -> recorded
+    event  6 ch 22 | spy on all | D Implant  Telemetry 2/6      -> recorded
+    event  7 ch 19 | spy on all | D Implant  Telemetry 3/6      -> recorded
+    event  8 ch  1 | spy on all | D Implant  Telemetry 4/6      -> recorded
+    event  9 ch 12 | spy on all | D Implant  Telemetry 5/6      -> recorded
+    event 10 ch  9 | spy on all | D Implant  Telemetry 6/6      -> recorded
+    => GOT EVERYTHING IT NEEDS (needed packets missed: 0, jammed: 0, health data packets recorded: 6/6)
+
+STEP 4 - the shield is off (try --shield)
+         The Guardian chose the hop parameters, so it only jams the current 2 MHz channel: 15.7 dB less total power than jamming all 37 channels.
+```
+
 ## Project structure
 
 ```
@@ -599,10 +706,11 @@ LatticeHeart/
 ├── pyproject.toml              # package definition (pip install -e .)
 ├── requirements.txt
 ├── scripts/                    # what you run
-│   ├── run_scenarios.py        # scenarios A-F and the conclusion
+│   ├── run_scenarios.py        # scenarios A-G and the conclusion
 │   ├── trace_one_night.py      # one night: telemetry -> bytes -> radio -> attacker
 │   ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
 │   ├── trace_radio_night.py    # one patient with the physical shield, packet by packet (SINR at the spy)
+│   ├── trace_hopping.py        # one connection: channel jumps, four spies, optional shield
 │   ├── trace_attacks.py        # each Phase 4 attack, step by step
 │   ├── generate_dataset.py     # labeled dataset (CSV) and a summary
 │   ├── run_detection.py        # Phase 5: rules vs per-patient AI vs global model
@@ -616,6 +724,7 @@ LatticeHeart/
 │   ├── devices/                # the characters, each with its own keys and rules
 │   │   ├── air.py              #   radio channel + spy's antenna, and the Shield
 │   │   ├── radio.py            #   physical shield: power, distance, body loss, fading, MIMO spy
+│   │   ├── hopping.py          #   BLE channel hopping (CSA #1, #2) and four spy models
 │   │   ├── implant.py          #   the pacemaker, unchanged
 │   │   ├── guardian.py         #   read-only post-quantum bridge
 │   │   ├── phone.py            #   only carries sealed packets
@@ -629,10 +738,10 @@ LatticeHeart/
 │   │   ├── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
 │   │   └── placement.py        #   where the AI runs (delays, data exposure) and the chip estimate
 │   └── experiments/            # research scenarios and results
-│       ├── scenarios.py        #   scenarios A-F and the full Guardian flow (returns data, prints nothing)
+│       ├── scenarios.py        #   scenarios A-G and the full Guardian flow (returns data, prints nothing)
 │       ├── results.py          #   Phase 6: runs every experiment for the final table
 │       └── report.py           #   printing only
-└── tests/                      # 124 pytest tests (~99% coverage), same folders as latticeheart/
+└── tests/                      # 137 pytest tests (~99% coverage), same folders as latticeheart/
 ```
 
 ## Roadmap
@@ -648,6 +757,7 @@ LatticeHeart/
   - [x] Scenario D: Guardian with a radio shield during every exchange
   - [x] Scenario E: the same shield against three spy models (independent, per exchange, fixed position)
   - [x] Scenario F: physical radio model (distance, jam power, body loss, fading, MIMO spy)
+  - [x] Scenario G: frequency hopping against four spies, shield on the current channel only
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
   - [x] Where the AI runs: Guardian vs phone vs cloud, and whether it fits a small chip
@@ -661,6 +771,7 @@ LatticeHeart/
 - Phase 4 attacks are simplified on purpose: battery cost per connection, the command format and the "normal" noise are our own choices. Because the data is synthetic, a detector that does well here has only shown it can learn **our** model, not real-world traffic.
 - Shor's algorithm is simulated with an oracle, as explained above.
 - **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power. Scenario D jams each packet independently, which is optimistic; Scenario E shows that a spy in a fixed good spot breaks about 100% minus the effectiveness of all pairings. Scenario F adds a physical model (path loss, body loss, shadowing, Rayleigh fading, a MIMO spy as a fixed number of dB cancelled), but every number in it is a textbook guess: no measurement, no real antenna patterns, no body model, and the shadowing of the two links is drawn independently. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
+- **Scenario G** puts one packet per side in each event, uses 27-byte packets, a 30 ms interval and "3 sightings" for a lone sniffer to work out the jumps, and assumes the spy is in range for the whole connection.
 - **Where the AI runs** uses guessed link chances and treats each night as one moment. The chip estimate counts operations instead of measuring a real chip, and leaves out what else the Guardian's chip must run (Bluetooth, ML-KEM).
 
 ## Disclaimer

@@ -13,6 +13,7 @@ import trace_attacks
 import trace_guardian_night
 import trace_one_night
 import trace_radio_night
+import trace_hopping
 
 
 def run(module, monkeypatch, *args):
@@ -130,3 +131,17 @@ def test_compare_ai_placement_small(monkeypatch, capsys, tmp_path):
     out = capsys.readouterr().out
     assert "STEP 5" in out and "nRF52805" in out
     assert compare_ai_placement.yes_no(True) == "yes" and compare_ai_placement.yes_no(False) == "no"
+
+
+def test_trace_hopping_prints_every_step(monkeypatch, capsys, tmp_path):
+    """python trace_hopping.py shows the connection, the channels and every spy; --shield and --pairing work."""
+    path = tmp_path / "hop.json"
+    run(trace_hopping, monkeypatch, "--json", str(path))
+    data = json.loads(path.read_text())
+    assert set(data["spies"]) == {"one_dongle", "three_dongles", "parked", "wideband"}
+    assert data["spies"]["wideband"]["success"]
+    run(trace_hopping, monkeypatch, "--pairing", "--shield", "--cancel", "25", "--spy", "one_dongle",
+        "--spy", "three_dongles", "--csa", "1", "--channels", "10", "--seed", "4")
+    out = capsys.readouterr().out
+    for text in ("STEP 1", "STEP 2", "STEP 3", "STEP 4", "Public Key", "the shield is on"):
+        assert text in out
