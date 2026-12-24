@@ -414,6 +414,74 @@ STEP 5 - does the per-patient AI fit on a small chip? (estimate from counting op
 - The per-patient AI needs about **3 KB of memory** at most and a few microseconds a day, so it fits even the smallest Bluetooth chip. The global Isolation Forest does not fit that chip at all. The chip numbers are estimates from counting operations, not measurements on hardware.
 - The cloud option sends the same daily numbers the hospital already gets, plus the radio counts; the real cost of the phone option is that the data is no longer sealed.
 
+## Real heart rates: does the AI still work?
+
+The synthetic patients get their heart rate from simple random rules. A detector that learns "your normal" could look better on invented data than on real people. We could not find public day-by-day heart-rate data from pacemaker patients, so `scripts/test_real_heart.py` uses public data from wrist wearables of ordinary volunteers:
+
+- **PMData** (Thambawita et al., 2020, CC BY 4.0): 16 people, about 5 months (Nov 2019 - Mar 2020), Fitbit Versa 2, heart rate every 5 seconds. https://datasets.simula.no/pmdata/
+- **Fitabase Fitbit data** (Furberg et al., 2016, CC0): 15 people with heart rate, up to 6 weeks (Mar - May 2016).
+
+Raw samples become 1-minute averages, then one row per person per day (average, minimum, maximum); days with less than 10 hours of data are skipped. The daily summaries are small and are kept in `examples/real_heart_daily_pmdata.csv` and `examples/real_heart_daily_fitbit.csv`, so the test runs without downloading the raw data. Each simulated patient then gets one real person's days. Radio counts, battery, attacks and clinic visits stay simulated, and the pacemaker rule is applied on top: the heart never goes below the lower-rate setting, so a malicious command still shows in the heart rate.
+
+```
+$ python scripts/test_real_heart.py --daily examples/real_heart_daily_pmdata.csv --baseline 60 --min-test-days 75
+STEP 1 - daily summary examples/real_heart_daily_pmdata.csv: 16 people, 2074 good days (at least 600 minutes of data)
+         example, person p01 (152 days):
+           2019-11-01  average  65 bpm  minimum  48  maximum 128  (1421 minutes)
+           2019-11-02  average  61 bpm  minimum  45  maximum 115  (1393 minutes)
+           2019-11-03  average  63 bpm  minimum  46  maximum 123  (1368 minutes)
+           2019-11-04  average  62 bpm  minimum  44  maximum 120  (1414 minutes)
+           2019-11-05  average  63 bpm  minimum  46  maximum 161  (1412 minutes)
+
+STEP 2 - heart rate only: learn from each person's first 60 days, test the rest (pacemaker floor 50 bpm)
+          person | test days | usual avg | spread | usual min | spread | worst day | alarms at 4 / 5 / 6 spreads
+             p01 |        92 |        63 |    3.0 |        50 |    2.0 |      3.7x | 0 / 0 / 0
+             p02 |        85 |        59 |    3.0 |        50 |    2.0 |      4.7x | 1 / 0 / 0
+             p03 |        33 |        67 |    5.9 |        50 |    2.0 |      1.9x | 0 / 0 / 0
+             p04 |        86 |        76 |    3.0 |        55 |    2.0 |      7.5x | 8 / 6 / 3
+             p05 |        80 |        74 |    3.0 |        50 |    2.0 |      9.5x | 2 / 2 / 1
+             p06 |        91 |        60 |    3.0 |        50 |    2.0 |      3.7x | 0 / 0 / 0
+             p07 |        86 |        70 |    5.9 |        50 |    2.0 |      2.0x | 0 / 0 / 0
+             p08 |        77 |        70 |    4.4 |        50 |    2.0 |      3.6x | 0 / 0 / 0
+             p09 |        83 |        69 |    4.4 |        50 |    2.0 |      7.0x | 7 / 4 / 1
+             p10 |        50 |        80 |    4.4 |        56 |    4.4 |      3.8x | 0 / 0 / 0
+             p11 |        60 |      79.5 |    3.7 |        55 |    3.0 |      3.4x | 0 / 0 / 0
+             p12 |        46 |        80 |    4.4 |        57 |    2.0 |      5.0x | 2 / 0 / 0
+             p13 |         7 |      69.5 |    5.2 |        50 |    2.0 |      3.0x | 0 / 0 / 0
+             p14 |        64 |        76 |    5.9 |        57 |    3.7 |      2.4x | 0 / 0 / 0
+             p15 |        84 |        65 |    2.0 |        50 |    2.0 |      5.5x | 1 / 1 / 0
+             p16 |        90 |        71 |    3.0 |        52 |    2.0 |      5.0x | 2 / 0 / 0
+    false alarms per person-year over 1114 test days: 7.5 at 4 spreads, 4.3 at 5, 1.6 at 6 (the AI uses 6)
+
+STEP 3 - full test: 80 simulated patients, 137 days each, heart rate from 10 real people
+                           rules, invented      AI, invented       rules, real          AI, real
+    normal                            0.0%              0.0%              0.0%              0.5%
+    passive_recording                 0.0%              0.0%              0.0%              0.0%
+    fake_pairing                     86.2%             86.2%             86.2%             86.2%
+    battery_drain                    96.2%             88.5%             96.2%             88.5%
+    malicious_command               100.0%            100.0%            100.0%            100.0%
+    replay                           97.1%             97.1%             97.1%             97.1%
+    stealthy_drain                    0.0%             69.0%              0.0%             69.0%
+    false alarms/year                  0.0               0.0               0.0               1.9
+    AI false alarms by column (invented heart rate): none
+    AI false alarms by column (real heart rate): {'heart_rate_avg_bpm': 14, 'heart_rate_min_bpm': 1}
+
+STEP 4 - how much the heart rate changes from day to day (average spread per patient, normal days)
+    heart_rate_avg_bpm   invented  3.38 bpm   real  3.18 bpm   real before the pacemaker floor  3.85 bpm
+    heart_rate_min_bpm   invented  2.11 bpm   real  0.32 bpm   real before the pacemaker floor  2.37 bpm
+
+JSON saved to /tmp/real_pm.json
+```
+
+**What this shows:**
+
+- **Real heart rates bring false alarms that invented ones did not.** Over months, a person's heart rate sometimes moves well away from their usual for a day or a few days (one of the alarms was on January 1st). With the AI's threshold of 6 spreads, that is about **1.6 to 1.9 false alarms per patient-year** (0 with invented data). At 5 spreads it would be 4.3, at 4 spreads 7.5.
+- **Detection of the attacks does not change.** The attacks show in the radio counts and in the lower-rate setting, not in the natural heart rate, so they are caught just as before.
+- The day-to-day spread of the daily average is about the same in real and invented data (about 3-4 bpm). What the invented data lacked are the rare unusual days.
+- The 6-week Fitbit data gives 0 false alarms in 231 test days, but it is too short to see those rare days.
+
+**Limits:** these volunteers do not have pacemakers; a wrist sensor is noisier than an implant; a pacemaker patient's own rhythm may vary differently; 16 people is a small group.
+
 ## Phase 6: the final table
 
 `scripts/final_table.py` runs every experiment and puts the results side by side. Each column adds one layer on top of the previous one. "Does it work?" depends only on the implant (open vs closed pairing), never on the Guardian, which is read-only. Shield effectiveness is **assumed** to be 90%; run `python scripts/final_table.py --shield 0.5` to see a weaker shield.
@@ -465,6 +533,7 @@ python scripts/trace_attacks.py              # each Phase 4 attack, step by step
 python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
 python scripts/run_detection.py              # Phase 5: rules vs AI
 python scripts/compare_ai_placement.py       # where the AI runs: Guardian, phone or cloud
+python scripts/test_real_heart.py --daily examples/real_heart_daily_pmdata.csv   # the AI with real heart rates
 python scripts/final_table.py                # Phase 6: the final table and the answer
 
 python -m pytest                             # run the tests
@@ -705,6 +774,7 @@ LatticeHeart/
 ├── README.md
 ├── pyproject.toml              # package definition (pip install -e .)
 ├── requirements.txt
+├── examples/                   # daily heart-rate summaries from public data (PMData, Fitabase)
 ├── scripts/                    # what you run
 │   ├── run_scenarios.py        # scenarios A-G and the conclusion
 │   ├── trace_one_night.py      # one night: telemetry -> bytes -> radio -> attacker
@@ -715,6 +785,7 @@ LatticeHeart/
 │   ├── generate_dataset.py     # labeled dataset (CSV) and a summary
 │   ├── run_detection.py        # Phase 5: rules vs per-patient AI vs global model
 │   ├── compare_ai_placement.py # where the AI runs: Guardian, phone or cloud, and the chip estimate
+│   ├── test_real_heart.py      # the detectors with real heart rates from public wearable data
 │   └── final_table.py          # Phase 6: final table and the answer
 ├── latticeheart/               # the simulator itself
 │   ├── core/                   # building blocks
@@ -736,12 +807,13 @@ LatticeHeart/
 │   │   ├── monitor.py          #   what the Guardian's radio observes
 │   │   ├── dataset.py          #   labeled dataset, one row per patient per day
 │   │   ├── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
-│   │   └── placement.py        #   where the AI runs (delays, data exposure) and the chip estimate
+│   │   ├── placement.py        #   where the AI runs (delays, data exposure) and the chip estimate
+│   │   └── real_heart.py       #   real heart rates from public wearable data, swapped into the dataset
 │   └── experiments/            # research scenarios and results
 │       ├── scenarios.py        #   scenarios A-G and the full Guardian flow (returns data, prints nothing)
 │       ├── results.py          #   Phase 6: runs every experiment for the final table
 │       └── report.py           #   printing only
-└── tests/                      # 137 pytest tests (~99% coverage), same folders as latticeheart/
+└── tests/                      # 145 pytest tests (~99% coverage), same folders as latticeheart/
 ```
 
 ## Roadmap
@@ -761,6 +833,7 @@ LatticeHeart/
 - [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
 - [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
   - [x] Where the AI runs: Guardian vs phone vs cloud, and whether it fits a small chip
+  - [x] The AI with real heart rates from public wearable data (PMData, Fitabase)
 - [x] **Phase 6:** final results table (attack × protection layer)
 
 ## Known simplifications

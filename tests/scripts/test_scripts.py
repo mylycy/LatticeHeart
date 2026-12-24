@@ -14,6 +14,7 @@ import trace_guardian_night
 import trace_one_night
 import trace_radio_night
 import trace_hopping
+import test_real_heart
 
 
 def run(module, monkeypatch, *args):
@@ -145,3 +146,34 @@ def test_trace_hopping_prints_every_step(monkeypatch, capsys, tmp_path):
     out = capsys.readouterr().out
     for text in ("STEP 1", "STEP 2", "STEP 3", "STEP 4", "Public Key", "the shield is on"):
         assert text in out
+
+
+def test_test_real_heart_runs_on_the_fitbit_summary(monkeypatch, capsys, tmp_path):
+    """python test_real_heart.py --daily examples/real_heart_daily_fitbit.csv prints every step and saves JSON."""
+    from pathlib import Path
+    daily = Path(__file__).resolve().parents[2] / "examples" / "real_heart_daily_fitbit.csv"
+    path = tmp_path / "real.json"
+    copy = tmp_path / "copy.csv"
+    run(test_real_heart, monkeypatch, "--daily", str(daily), "--baseline", "14", "--min-test-days", "10",
+        "--save-daily", str(copy), "--json", str(path))
+    data = json.loads(path.read_text())
+    assert data["people"] == 13 and copy.read_text() == daily.read_text()
+    out = capsys.readouterr().out
+    for text in ("STEP 1", "STEP 2", "STEP 3", "STEP 4", "false alarms per person-year"):
+        assert text in out
+
+
+def test_test_real_heart_reads_raw_fitbit_files(monkeypatch, capsys, tmp_path):
+    """--fitbit reads raw heartrate_seconds_merged.csv files."""
+    lines = ["Id,Time,Value"]
+    for person in ("1", "2"):
+        for day in range(1, 31):
+            for minute in range(0, 700):
+                if minute % 7 == 0:
+                    lines.append(f"{person},4/{day}/2016 {1 + minute // 60 % 12}:{minute % 60:02d}:00 "
+                                 f"{'AM' if minute < 660 else 'PM'},{60 + day % 3}")
+    raw = tmp_path / "hr.csv"
+    raw.write_text("\n".join(lines) + "\n")
+    run(test_real_heart, monkeypatch, "--fitbit", str(raw), "--baseline", "10", "--min-test-days", "5",
+        "--min-minutes", "90")
+    assert "2 people" in capsys.readouterr().out
