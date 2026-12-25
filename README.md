@@ -1,886 +1,1351 @@
 # LatticeHeart
 
-**A simulation study: can an external device protect people who already have a Bluetooth pacemaker from future quantum computers?**
+## Guardian Device: post-quantum protection for pacemakers that are already implanted
 
-> ⚠️ **Academic research only.** This is a cryptography and security study run entirely in simulation. The *Guardian Device* described here is a research proposal: it was never built, it is not a medical device, and nothing here should be used with real implants or patients. See [Disclaimer](#disclaimer).
+*A study in undergraduate thesis (TCC) format, final version. Author: Alexys. Version of December 25, 2026: the study is closed, with its focus on cryptography. Chapter 9 summarizes what we did, the answer and what was left out.*
 
-## Project status: finished (December 25, 2026)
+> **Versão em português (PT-BR):** [docs/tcc-pt-br.md](docs/tcc-pt-br.md)
+>
+> **Code documentation** (package layout, scenario details, example outputs): [docs/TECHNICAL.md](docs/TECHNICAL.md)
+>
+> ⚠️ **Academic research only.** Everything here runs in simulation. The Guardian Device was never built, it is not a medical device, and nothing here should be used with real implants or patients. See the [Disclaimer](#disclaimer).
 
-LatticeHeart is a **finished study focused on encryption**. It is not a product, and there are no plans to build hardware.
+**Short answer:** an external device can protect people who already have a Bluetooth pacemaker **largely, but not completely**. The path to the hospital becomes safe against quantum computers; the last radio hop between the implant and the device still uses the old cryptography and depends on a radio shield whose real strength was not measured. See [chapter 9](#9-conclusion-what-we-did-and-what-was-left-out).
 
-**The answer, in simulation: yes, largely, but not completely.**
+**Running the simulator:** `pip install -r requirements.txt`, then the scripts listed in [section 7.9](#79-how-to-reproduce-the-results).
 
-- **Guardian to hospital:** protected. No ML-KEM-768 sealed packet was opened by the attacker in any scenario.
-- **Implant to Guardian:** still ECDH. Cryptography alone cannot fix this hop. Only the radio shield can make recording harder, and how much it helps rests on assumptions we did not measure.
-- **Active attacks:** detected, not prevented. The Guardian is read-only and cannot change the implant's rules.
-- **A silent recorder:** nothing detects it.
+## Contents
 
-### What was done
+- [Glossary](#glossary)
+- [1. Introduction](#1-introduction)
+- [2. The problem](#2-the-problem)
+- [3. Methodology](#3-methodology)
+- [4. Hypotheses](#4-hypotheses)
+- [5. Proposal: the Guardian Device](#5-proposal-the-guardian-device)
+- [6. Threat model of the Guardian: what if someone attacks the guardian itself?](#6-threat-model-of-the-guardian-what-if-someone-attacks-the-guardian-itself)
+- [7. Simulator results](#7-simulator-results)
+- [8. Limitations](#8-limitations)
+- [9. Conclusion: what we did and what was left out](#9-conclusion-what-we-did-and-what-was-left-out)
+- [10. References](#10-references)
+- [Disclaimer](#disclaimer)
 
-- Found the weak link: ECDH P-256 at BLE pairing (broken by Shor's algorithm), while AES-128 stays safe; the LTK is reused for years.
-- Built a simulator with real cryptography (ECDH P-256, AES-CCM, ML-KEM-768) and a faithful model of BLE Secure Connections pairing.
-- Ran seven scenarios (A to G): today, the Guardian, years under one key, the radio shield (simple, spy position, radio physics) and frequency hopping.
-- Simulated active attacks (fake pairing, battery drain, malicious command, replay, stealthy drain) and compared simple rules with a small per-patient AI, including a test with real heart rates from public wearable data.
-- Produced a final results table (attack × protection layer) and 145 automated tests (~99% coverage).
+# Glossary
 
-### What was left out (out of scope)
+*The study's technical terms, explained for people outside the field. Each term is also explained the first time it appears in the text.*
 
-| Left out | Why | What it means for the results |
+## Cryptography
+
+- **Cryptography:** techniques for scrambling a message so that only someone with the right key can read it.
+- **Key:** a very large secret number used to scramble and unscramble messages.
+- **Encrypt / encrypted:** to scramble with a key. An encrypted packet looks like garbage to anyone without the key.
+- **Public-key cryptography:** each device has a pair of keys. The **public key** can be shown to everyone, and the **private key** stays hidden. It lets two devices that have never met agree on a secret, even while talking in public.
+- **ECDH P-256:** the public-key method Bluetooth uses for two devices to agree on a secret. "ECDH" is the name of the technique (based on elliptic curves) and "P-256" is the size of the curve. It is safe against today's computers, but not against a large quantum computer.
+- **AES-128:** the method that scrambles the data after the devices have agreed on the key. It stays safe even against quantum computers.
+- **LTK (Long Term Key):** the key that comes out of Bluetooth pairing and is stored. The implant uses the same LTK for years, in every conversation.
+- **Session key:** a fresh key, derived from the LTK for each connection.
+- **Nonce:** a number used only once, so that two identical messages never look identical once encrypted.
+- **Integrity seal:** a tag attached to a message that shows whether anyone tampered with it on the way.
+- **Post-quantum cryptography:** new methods designed to resist quantum computers.
+- **ML-KEM (or ML-KEM-768):** the post-quantum method chosen by the US government for two devices to agree on a key. It does the same job as ECDH, but a quantum computer cannot break it. "768" is the security level. It is what the Guardian uses to talk to the hospital.
+- **ML-DSA:** the post-quantum method for **digital signatures**, a proof that a file really came from whoever claims to have sent it. The Guardian uses it to check that an update to its own program is genuine.
+- **FIPS 203 / FIPS 204:** the official US government documents that standardize ML-KEM and ML-DSA.
+- **TLS:** the cryptography that protects websites and apps on the internet (the padlock in the browser). The common version used today also relies on methods a quantum computer would break.
+
+## Quantum computing
+
+- **Quantum computer:** a different kind of computer that uses effects of quantum physics. None exists yet that is large enough to break cryptography.
+- **Qubit:** the unit of information in a quantum computer, like the bit in ordinary computers. The more qubits, the more powerful.
+- **Shor's algorithm:** the recipe a large quantum computer would use to find the private key from the public key. It is what breaks ECDH.
+- **"Harvest now, decrypt later":** recording encrypted conversations today and storing them, waiting for the day a quantum computer can open them.
+- **Oracle (in the simulator):** since the quantum computer does not exist yet, the simulator uses a piece that "pretends" to be one: it receives a recorded ECDH public key and returns the private key. Against ML-KEM, the oracle never works.
+
+## Bluetooth and radio
+
+- **Channel:** a narrow band of frequencies, like a radio station. Bluetooth Low Energy has 40: 37 for data and 3 for starting connections.
+- **Channel hopping:** Bluetooth switches channel every few milliseconds, following a public rule.
+- **Bluetooth / BLE:** BLE stands for *Bluetooth Low Energy*, the low-power Bluetooth used by watches, earbuds and modern implants.
+- **Pairing:** the first meeting of two Bluetooth devices, when they introduce themselves and agree on the key (the LTK).
+- **Secure Connections:** the most secure Bluetooth pairing mode today, which uses ECDH P-256.
+- **Packet:** a small piece of a message sent over the radio. A conversation is made of many packets.
+- **Telemetry:** the data the implant sends about itself and about the heart (battery, heart rate, pacing, arrhythmia episodes).
+- **MICS:** a radio band (402 to 405 MHz) reserved for medical implants. Many pacemakers use this band instead of Bluetooth.
+- **Radio shield (jamming):** deliberately making radio noise to disrupt anyone trying to record. In this study, the Guardian makes this noise only during its own conversations with the implant.
+- **Spy:** someone who records conversations over the air, with an antenna and a receiver.
+- **dB (decibel):** a way to compare strengths. Every 10 dB more means 10 times stronger. 20 dB is 100 times, 30 dB is 1,000 times.
+- **dBm:** a radio's power measured in dB. 0 dBm is 1 milliwatt (the typical power of ordinary Bluetooth), 10 dBm is 10 times that, −10 dBm is 10 times less.
+- **Signal margin (SINR):** how much stronger the wanted signal is than the noise that arrives with it. The spy needs about 10 dB of margin to understand a packet.
+- **Body loss:** how much the implant's signal weakens as it leaves the chest.
+- **Fading:** natural variations in the strength of a radio signal, because it bounces off walls, people and furniture.
+- **MIMO:** a receiver with several antennas, which can separate signals coming from different directions and so remove part of the shield's noise.
+- **Cancelling its own noise (full-duplex):** a device's ability to listen while it is transmitting. The Guardian would need this to run the shield and hear the implant at the same time.
+
+## Devices and programs
+
+- **Firmware:** the program that runs inside a chip. In theory it can be updated.
+- **Hardware:** the physical part, the chip's circuit. What is built into hardware does not change after manufacturing.
+- **KB (kilobyte):** a unit of memory. 1 KB is about a thousand bytes; one byte holds one letter. The patient's AI uses about 3 KB.
+- **Cloud:** a computer belonging to a clinic or company, reached over the internet, instead of a device the patient carries.
+- **Guardian Device:** the external device proposed in this study, worn close to the body, which makes the secure bridge between the implant and the hospital.
+- **Read-only:** the Guardian only reads data from the implant and never sends it commands.
+- **Simulator (LatticeHeart):** the program written for this study, which imitates the implant, the Guardian, the phone, the hospital and the attackers inside the computer, without real radio.
+- **Synthetic data:** data invented by the simulator, which imitates real data but does not come from any patient.
+
+## Attacks and defense
+
+- **Passive attack:** only listening and recording, without touching anything. It leaves no trace.
+- **Active attack:** trying to talk to the implant: pairing a fake device, sending commands, draining the battery.
+- **Replay:** recording a genuine message and sending it again later, as if it were new.
+- **Battery drain:** making the implant waste energy by connecting to it many times.
+- **Stealthy drain:** the same attack, but done slowly, just below the rules' limits, so it is not noticed.
+- **Anomaly detection:** the AI that learns what is normal and warns when something departs from it (section 5.6, in [chapter 5](#5-proposal-the-guardian-device)).
+- **Median:** the middle value of a list. The AI uses the median as each patient's "typical value".
+- **Isolation Forest:** a kind of AI that separates what is unusual from what is common. In this study, it was the "global" AI, trained on many patients.
+- **MedMon:** a security monitor for implants proposed in 2013 by researchers at Princeton, which uses fixed rules. It served as the comparison for our AI.
+- **False alarm:** when the system warns of an attack that did not happen.
+
+## Agencies and documents
+
+- **NIST:** the US standards institute, which chooses the official cryptographic methods.
+- **NIST IR 8547:** the NIST document that sets the end of ECDH: deprecated from 2031 and disallowed after 2035.
+- **CNSA 2.0:** the US National Security Agency (NSA) schedule for replacing current cryptography with post-quantum cryptography.
+- **CISA / ICSMA:** the US cybersecurity agency and its advisories about flaws in medical devices.
+- **SweynTooth:** a set of flaws found in 2020 in Bluetooth chips from several manufacturers, which affected some implants.
+- **Anatel:** the agency that regulates radio use in Brasil. It bans signal jammers, with exceptions only for public bodies.
+
+# 1. Introduction
+
+## 1.1 Context
+
+The most modern pacemakers and implantable defibrillators talk over **Bluetooth Low Energy (BLE)**, the low-power Bluetooth, with the patient's phone and with the clinic's tablet. This brought comfort: the patient no longer needs a box next to the bed, and the doctor receives heart data remotely. But the change also brought into the body a kind of cryptography that the engineering of these devices had always avoided: **public-key** cryptography. In it, each device has one key that can be shown to everyone (the public key) and another that stays hidden (the private key), and that is how two devices that have never met agree on a secret. In Bluetooth, the method used is **ECDH P-256**, at **pairing** time, the first meeting between the implant and the phone.
+
+ECDH is safe against today's computers. Against a large **quantum computer**, it is not. A quantum computer is a different kind of computer, based on quantum physics, and with a mathematical recipe called **Shor's algorithm** it could find the hidden key from the public key. This machine does not exist yet, but estimates of when it may arrive have become shorter in recent years, and the US government has already set the end of ECDH: deprecated from 2031 and disallowed after 2035 (NIST IR 8547, a document from the US standards institute).
+
+## 1.2 Why this matters now
+
+A pacemaker stays in the body for 10 to 15 years. A device implanted today will still be working when the quantum computer may arrive. And there is an attack that already starts today: **"harvest now, decrypt later"**. Someone records the Bluetooth conversation over the air now, stores it, and decrypts it years later, once they have access to a quantum computer. Since the implant uses the same key for years, a single recording of the pairing can open years of heart data.
+
+New implants may one day leave the factory with **post-quantum cryptography**, that is, with new methods designed to resist the quantum computer. The problem is the patients who **already have** the implant, or who will receive one in the next few years. For them, replacing the device early would mean surgery with no medical need.
+
+## 1.3 Objective
+
+**General objective:** to propose and test the **Guardian Device**, an external device that protects patients who already have a Bluetooth implant, until the generator is replaced by a model with post-quantum cryptography.
+
+**Specific objectives:**
+
+1. Identify the weak link in these implants' cryptography against a quantum computer.
+2. Gather what is known, and what is not known, about how manufacturers implement this cryptography.
+3. Design the Guardian and its threat model, including attacks against the Guardian itself.
+4. Test the proposal in a simulator, measuring what it protects and what it does **not** protect.
+
+## 1.4 How the text is organized
+
+- **Chapter 2** explains the problem: where the weak link is, how the "harvest now, decrypt later" attack works, who is affected and what the research question is.
+- **Chapter 3** describes the methodology: literature review, research in public sources and the LatticeHeart simulator.
+- **Chapter 4** presents the hypotheses about where the cryptography runs inside the implant and where the 5-to-8-year risk window comes from.
+- **Chapter 5** describes the proposal: what the Guardian does, how one of its nights works and where artificial intelligence comes in.
+- **Chapter 6** is the threat model: what happens if someone attacks the Guardian itself.
+- **Chapter 7** presents the simulator results and the answer to the research question.
+- **Chapter 8** covers the limitations, and **chapter 9** concludes: it summarizes what we did, the answer and what was left out of the study.
+- **Chapter 10** lists the references, and the final **Disclaimer** explains that this is an academic study.
+
+# 2. The problem
+
+## 2.1 The weak link: Bluetooth pairing
+
+When the implant and a reader (the phone app or the clinic tablet) connect for the first time, they **pair**. In the mode used today, called BLE Secure Connections (the most secure mode in current Bluetooth), pairing has three phases:
+
+1. **Introduction:** each side says what it can do (Pairing Request and Pairing Response messages).
+2. **Key agreement:** each side sends its 64-byte **public key** and both compute the same secret with **ECDH P-256**. From this calculation comes the **LTK** (Long Term Key), which is stored on both devices.
+3. **Distribution:** with the LTK, the rest of the conversation is already encrypted (scrambled, readable only with the key).
+
+After pairing, each connection uses the LTK to create a session key, and the data is encrypted with **AES-128**, the method that scrambles the data itself.
+
+The weak spot is phase 2. Both public keys travel **in the clear** over the air, and Shor's algorithm, on a quantum computer, can recover the private key from a public key. With it, the attacker redoes the ECDH calculation, arrives at the same LTK and decrypts everything. **AES-128 stays safe**: Grover's algorithm, the best known quantum attack against it, only halves its strength, which still leaves a large margin. In other words, the problem is not the data cipher, it is **the way the key is agreed**.
+
+## 2.2 "Harvest now, decrypt later"
+
+The attack does not need to wait for the quantum computer to begin:
+
+1. **Today:** the spy stays near the patient with a cheap radio and records the pairing and the following connections.
+2. **Store:** they understand nothing yet. They just store it.
+3. **Years from now:** with access to a quantum computer, they recover the key from the old recording.
+4. **Result:** they read everything recorded under that key.
+
+What makes this serious for implants is that **the same LTK is used for years**. In this study's simulator, one pairing followed by one reading per night for 10 years left **3,650 nights** exposed, and the attacker had to break **a single** pairing (chapter 7, Scenario C). One night of **telemetry** (the data the implant sends about itself and the heart) is only a few bytes, but it reveals battery, heart rhythm, pacing percentage and arrhythmia episodes.
+
+## 2.3 The clock
+
+- **When the quantum computer may arrive:** the Global Risk Institute's annual expert survey (7th edition, 2026) estimates a 28% to 49% chance that, within 10 years, a quantum computer able to break current cryptography will exist. Recent estimates of how many **qubits** (the unit of information of a quantum computer, like the bit in ordinary computers) would be needed to break a 256-bit elliptic curve have also dropped sharply (see chapter 4).
+- **Official deadline:** NIST IR 8547 (2026) deprecates ECDH from 2031 and disallows it after 2035.
+- **How long an implant lasts:** 5 to 15 years, depending on the model (Katz and Akiyama, 2007, and manufacturer information).
+
+Putting these three together, implants placed up to the end of this decade should still be working when the risk becomes real. Chapter 4 details this calculation and arrives at a window of **5 to 8 years**, which is the time the Guardian needs to cover.
+
+## 2.4 Who is affected
+
+The problem exists only in implants that talk **Bluetooth** directly with the phone:
+
+| Manufacturer | With Bluetooth (affected) | No Bluetooth in the implant |
 |---|---|---|
-| Building a physical Guardian | Outside the encryption focus; would need hardware engineering, clinical trials and health regulator approval | The Guardian exists only as a proposal and in code |
-| Bench test of the shield with real radios | Outside the focus; in Brasil, Anatel Resolution No. 760/2023 bans owning and using signal jammers, with no research exception found. A plan was written, but nothing was bought, powered or sent | Shield strength remains an **assumption**, the weakest part of the study |
-| Data from real pacemaker patients | No public dataset found | The AI was tested on synthetic patients and on wearable heart rates from volunteers without pacemakers |
-| Manufacturer answers (where the crypto runs, pairing rules) | Very unlikely to be published | Two hypotheses are used instead; both give the same simulation result |
-| Body loss and antenna measurements | Needs a specialized lab | Radio numbers are textbook guesses |
-| API and visual front-end | Left for a possible future front-end | Does not affect results; the simulator runs from the command line |
+| Medtronic | Azure pacemakers, Percepta, Serena and Solara CRT-Ps, Cobalt and Crome ICDs (BlueSync technology) | Older lines |
+| Abbott | Some ICDs and CRT-Ds (Gallant, Entrant) and implantable cardiac monitors | Pacemakers such as Assurity, which use radio frequency and a bedside unit |
+| Boston Scientific | Only the LUX-Dx monitor | Pacemakers (Accolade, Proponent, Essentio), in the MICS band |
+| Biotronik | Not confirmed | The implant talks to a bedside unit, not to the phone |
 
-## The problem
+Implants in the **MICS** band (402 to 405 MHz, a radio band reserved for medical implants) use their own protocols which, as far as is known, avoid public-key cryptography because of its energy cost. They have other security problems, but not this one. This study covers only the Bluetooth generation.
 
-Some modern pacemakers and defibrillators talk to phones and clinic tablets over **Bluetooth Low Energy (BLE)**. When they pair, both sides agree on a key using **ECDH P-256**. Then they protect the data with **AES-128**.
+There are public signs that these implants use the **standard** Bluetooth stack (the common program that makes Bluetooth work), and not something of the manufacturer's own: Medtronic had to assess and respond to the SweynTooth flaws (2020), a set of defects found in Bluetooth chips from several manufacturers, and stated that its old protocol (Conexus) is not used in its Bluetooth devices.
 
-- **AES-128** is considered safe against quantum computers.
-- **ECDH P-256** is not. **Shor's algorithm**, running on a large enough quantum computer, can recover the private key from a recorded public key.
-- The key created at pairing (the **Long Term Key, LTK**) is **reused for years**.
+## 2.5 The research gap
 
-That allows a **"harvest now, decrypt later"** attack: someone records the pairing and the nightly telemetry today, stores it, and decrypts all of it once a quantum computer exists. Implants last 10 to 15 years and usually cannot get a new cryptographic algorithm, so people implanted today may still carry these devices when that happens. NIST plans to disallow ECDH by 2035.
+External devices to protect implants have been proposed before: the Cloaker (Denning, Fu and Kohno, 2008), IMDGuard (Xu et al., 2011), Amulet (Sorber et al., 2012), the radio shield by Gollakota et al. (2011) and MedMon (Zhang, Raghunathan and Jha, 2013), a monitor that watches the implant's radio and warns when it sees something odd. None of them was designed for the quantum computer. On the other side, the post-quantum chip for implants presented by MIT in 2026 only helps **new** devices. Nobody had brought the two together and asked whether an external guardian protects the implants **that are already in the body**.
 
-## The idea: the Guardian Device
+## 2.6 Research question
 
-A small device the patient carries, acting as a **post-quantum bridge** until the implant is replaced:
+> **Can people who already have an implant be protected by an external device, or does the last wireless hop, between the implant and the guardian, make that impossible?**
+
+Both answers would be useful. A "yes, with conditions" gives a reference design. A "no" shows a limit and justifies an early-replacement policy for this class of devices. The answer found in the simulator is in chapter 7.
+
+# 3. Methodology
+
+The study combines research in public sources with tests in a simulator. Since manufacturers do not publish how their implants work inside, the simulator is the way to test the proposal fairly and repeatably.
+
+## 3.1 Literature review
+
+We brought together three lines of research that had never been crossed:
+
+1. **External guardians for implants** (2008 to 2013): Cloaker, IMDGuard, Amulet, the shield by Gollakota and colleagues, and MedMon.
+2. **The real state of cryptography in pacemakers:** security analysis papers, manufacturer bulletins and US government advisories.
+3. **Post-quantum cryptography:** the standards from NIST, the US standards institute. These are **ML-KEM**, which does the same job as ECDH (agreeing on a key) but resists the quantum computer, and **ML-DSA**, which is used to sign files and prove who sent them. We also looked at the deadlines for abandoning ECDH.
+
+## 3.2 Research in public sources
+
+Manufacturer security bulletins (Medtronic, Abbott), advisories from CISA (the US cybersecurity agency, in its ICSMA advisories on medical devices), patents, academic papers and official deadline documents (NIST IR 8547 and CNSA 2.0, the US security agency's schedule for replacing cryptography). Each hypothesis in chapter 4 rests on at least one of these sources.
+
+## 3.3 The LatticeHeart simulator
+
+The simulator was written in Python and tests the proposal in seven scenarios and six attacks:
+
+| Part | What it does |
+|---|---|
+| Protocol | BLE Secure Connections pairing (ECDH P-256) and the encrypted connections afterwards, with the real order, size and state (clear or encrypted) of each message |
+| Devices | Implant, Guardian (read-only), phone (only carries) and hospital, each with its own keys and rules |
+| Air and shield | The channel delivers everything to the devices and keeps, for the spy, only what the shield did not block |
+| Quantum attacker | Since the quantum computer does not exist yet, an "oracle" pretends to be one: it receives a recorded ECDH public key and returns the secret key. It never works against ML-KEM |
+| Synthetic patient | Battery, heart rate, pacing, impedance and arrhythmia episodes, all invented |
+| Attacks and detection | Six active and passive attacks, a labeled dataset and three detectors (rules, per-patient AI, global AI) |
+
+The scenarios are:
+
+- **A (today):** the implant talks directly to the reader using ECDH.
+- **B (Guardian):** ECDH between implant and Guardian, ML-KEM between Guardian and hospital.
+- **C (years under the same key):** one pairing and one reading per night for 10 years.
+- **D (Guardian with shield):** shield on during every exchange, at several shield strengths.
+- **E (where the spy stands):** Scenario D with three spy models.
+- **F (radio physics):** the shield with distance, power, body loss, natural signal variations and a spy with several antennas (MIMO), instead of an assumed effectiveness.
+- **G (channel hopping):** Bluetooth switches channel all the time; four kinds of spy try to follow, with and without the shield.
+
+## 3.4 Measurement
+
+For each scenario we measured: how many bytes travel in the clear, whether the future attacker rebuilds the key, how many nights they read and how many hospital packets they open. For active attacks we measured whether the attack works and how often each detector raises an alarm, plus the size of each model.
+
+## 3.5 Evaluation
+
+The results are compared with the official deadlines (NIST 2035, CNSA 2.0) and organized in a final table of threat against protection layer (chapter 7).
+
+## 3.6 How we dealt with missing information
+
+Manufacturers do not publish how the chip works inside, and they are very unlikely to answer if asked. So the study's focus is **to ask the best possible questions and hypotheses**, always based on facts that exist and can be checked. In the simulator, what we do not know became a **parameter**: the shield's strength, whether the implant accepts pairing from any device and whether paired devices can program it. This way the results show what happens in each case, instead of depending on a guess. The study tests the proposal under both hypotheses of chapter 4 (see section 7.8).
+
+## 3.7 Ethics
+
+No test was done on real implants or on people. The attacks exist only inside the simulator and appear only as far as needed to explain the defenses (see the [Disclaimer](#disclaimer)).
+
+# 4. Hypotheses
+
+## 4.1 What we do not know (stated uncertainty)
+
+To know whether a pacemaker can receive new cryptography, we need to know **where** its cryptography runs:
+
+- **in hardware**, that is, built into the chip itself (it cannot be changed later), or
+- **in firmware/software**, that is, in a program running on the chip (in theory it can be updated).
+
+**Manufacturers do not disclose this, and no public source confirms it.** Nobody has published a teardown of a modern pacemaker showing the chip inside. The public teardowns that exist are of devices from the 1970s and 1980s.
+
+So this study **works with theory**: instead of asserting an answer, it raises two hypotheses and shows that the proposal (the Guardian Device) makes sense under both.
+
+### What the indirect clues show
+
+Even without confirmation, there are public clues:
+
+- **Ordinary Bluetooth chips split the work:** the part that encrypts the data (AES) is usually a ready-made circuit on the chip, and the handshake part (ECDH) is usually software.
+- **Medtronic said** that the Bluetooth in its implants comes from "pre-made hardware components", and it was affected by SweynTooth (2020), a flaw in the *software* of chip vendors' Bluetooth stacks.
+- **A Medtronic patent** (US12088634) describes cryptography done by a circuit that follows instructions stored in memory, that is, by software.
+- **Implants have already received firmware updates** at the clinic to fix security: Abbott in 2017 and Medtronic in 2019 (on some models).
+
+These clues make Hypothesis A somewhat more likely, but **they prove nothing**.
+
+## 4.2 Hypothesis A: AES in the chip, handshake in firmware
+
+- **AES** (which encrypts the data after pairing) runs in the Bluetooth chip's **hardware**. It stays safe against the quantum computer, so this is not a problem.
+- The **handshake (ECDH)**, which is the vulnerable part, runs in **software/firmware**.
+- **Consequence:** in theory, the firmware could be updated to replace ECDH with a post-quantum algorithm (such as ML-KEM, the replacement for ECDH chosen by the US government).
+
+**But this update has costs nobody knows:**
+
+| Cost | Why it is a concern |
+|---|---|
+| **Battery** | The implant's battery cannot be replaced without surgery. Post-quantum algorithms do more math and use more energy. |
+| **Memory** | Post-quantum keys are much larger than ECDH keys. The implant may not have room. |
+| **Processing** | The implant's processor is built to use very little energy. It may be too slow for this math. |
+| **Risk** | Updating a device that was not designed for it, inside someone's body, can go wrong. An error in a pacemaker is a risk to life. |
+
+One fact reinforces the doubt: in April 2026, MIT presented a chip **dedicated** to post-quantum cryptography for implants, 20 to 60 times more efficient than doing the same in software. In other words, even those designing from scratch needed special hardware.
+
+## 4.3 Hypothesis B: all cryptography in hardware
+
+- The cryptography, including the handshake, is **built into** the chip's hardware.
+- **Consequence:** **no update is possible.** The implant will use ECDH until the end of its life, and it only goes away when the device is replaced.
+
+## 4.4 What holds under both hypotheses: the Guardian is temporary
+
+Under both hypotheses, the conclusion is the same:
+
+- **Under Hypothesis B**, there is no other way out: without updates, only an external device can protect the patient.
+- **Under Hypothesis A**, an update is possible in theory, but it has unknown cost and high risk. Until someone proves it is safe, the patient remains exposed.
+
+So the **Guardian Device is a bridge, not a final solution.** It protects the patient during a window of **a few years (an estimated 5 to 8 years, explained in section 4.5)**, until the implant is replaced by a new model with post-quantum hardware from the factory.
 
 ```
- Implant  <--- BLE / ECDH (unchanged) --->  Guardian  <--- ML-KEM-768 (post-quantum) --->  Hospital
+Today                                 5 to 8 years from now
+ |                                              |
+ |  Old implant (ECDH) + Guardian Device        |  New implant with
+ |  protecting the patient                      |  post-quantum hardware
+ |----------------------------------------------|---------------------->
 ```
 
-- **Read-only:** it reads telemetry and never reprograms the implant.
-- **Keeps the key:** the bonded LTK lives in the Guardian, not on the phone. The phone only carries sealed packets.
-- **Post-quantum to the hospital:** the Guardian to hospital link uses **ML-KEM-768** (NIST FIPS 203), which Shor's algorithm does not break.
-- **Simulated only:** a short-range radio shield during exchanges, and anomaly detection that alerts on suspicious activity around the implant.
+## 4.5 The risk window: where the 5 to 8 years come from
 
-The open research question is the last radio hop: **the implant to Guardian link still uses ECDH.** LatticeHeart measures how much that limits the protection.
+The estimate combines two pieces of information: **how long a pacemaker stays in the body** and **when a quantum computer able to break ECDH should exist**.
 
-## What the simulator does today
+### How long a pacemaker lasts
 
-| Scenario | Setup | Result |
+- A pacemaker battery usually lasts **5 to 15 years**. Studies cite 7 to 12 years for single-chamber devices and 5 to 10 years for dual-chamber ones (Katz and Akiyama, 2007). Manufacturers state up to 12 to 14 years for current models.
+- When the battery runs out, the doctor replaces the **generator** (the "little box" with the battery and the chip) in a simple surgery. At that point, the patient can receive a newer model. In other words, **replacing the generator is the natural way out of the problem**, and the Guardian only needs to cover the time until then.
+
+### When the quantum computer should arrive
+
+- **Expert survey (Global Risk Institute, 7th edition, April 2026):** the chance that, within 10 years, a quantum computer able to break current cryptography will exist is between **28% and 49%**. Within 15 years, between **51% and 70%**.
+- **The cost is falling fast:** in March 2026, Google estimated that breaking a 256-bit elliptic curve (the same size as Bluetooth's ECDH P-256) would need fewer than **500,000 physical qubits**, in a few minutes. Another study (Cain et al., 2026) mentions about **10,000 qubits**, but taking months or years per key. None of these machines exists yet.
+- **Google itself** set a **2029** deadline to migrate its systems to post-quantum cryptography.
+- **Official US government deadline (NIST IR 8547, final version, October 2026):** ECDH becomes **deprecated from 2031** and **disallowed after December 31, 2035**.
+
+So the study uses **2030 to 2035** as the period when the risk becomes real.
+
+### Who will have access to the quantum computer
+
+Even when they exist, these machines **will not be available to just anyone**, at least at first:
+
+- On **December 15, 2026**, the US began requiring a license to export key parts for building large quantum computers (special refrigerators, chip design software, lasers). The stated reason is precisely to stop adversaries from breaking cryptography.
+- Several other countries (such as the United Kingdom) have also restricted the export of quantum computers.
+
+**What this means for the study:** at first, whoever has a quantum computer able to break ECDH will probably be **a government** or a very large group. This lowers the risk for the ordinary patient in the first years, but **does not remove it**: the "harvest now, decrypt later" attack lets an attacker record the conversation today and wait for access to become easier. That is why the Guardian (with the radio shield) makes sense **already now**, and not only once the quantum computer arrives.
+
+### Putting the two together
+
+The most recent implants, around 2030, may already leave the factory with post-quantum cryptography (this is **our assumption**: MIT presented a post-quantum chip for implants in 2026, but it is still a prototype and no manufacturer has announced such a pacemaker). The problem lies with **slightly older implants**, placed before that, which will keep working for years after the quantum computer arrives.
+
+**Example:**
+
+| Implant placed in | Battery lasts | Stays in the body until | If the quantum computer arrives in 2032, exposed for |
+|---|---|---|---|
+| 2024 | 12 years | 2036 | 4 years |
+| 2026 | 12 years | 2038 | 6 years |
+| 2028 | 12 years | 2040 | 8 years |
+
+That is where the **5-to-8-year** window comes from: the time these implants keep working after the quantum computer arrives, until the generator is replaced. That is the period when the Guardian is needed.
+
+*Note: the numbers in the table are an example to explain the logic, not a forecast.*
+
+## 4.6 Why we work with questions, not with answers from manufacturers
+
+Manufacturers are very unlikely to say where the cryptography in their implants runs. They usually treat this information as a commercial and security secret.
+
+So the study's focus is **to ask the best possible questions**, even if the answer remains a hypothesis. Each question and each hypothesis rests on **facts that exist and can be checked**: manufacturer security bulletins, government advisories, patents, scientific papers and official deadlines. This way, even without the final answer, the study shows a well-founded path.
+
+## 4.7 Summary
+
+| | Hypothesis A | Hypothesis B |
 |---|---|---|
-| **A: today** | Implant pairs directly with a reader/app (ECDH) | A future quantum attacker rebuilds the LTK and reads the telemetry |
-| **B: Guardian** | Implant to Guardian (ECDH) + Guardian to hospital (ML-KEM) | Hospital leg stays private; implant leg is still exposed |
-| **C: years under one key** | One pairing, then a telemetry read every night for 10 years | Breaking **one** pairing exposes **all 3,650 nights** |
-| **D: Guardian + radio shield** | 1,000 simulated patients per shield level; clinic pairing + 10 nights | 50% shield: ~24% of pairings broken; 90%: ~1%; 99%: none (optimistic, see E) |
-| **E: where the spy stands** | Scenario D again with three spy models (same average packet loss) | Against a spy in a fixed good spot, a 90% shield leaves ~9-10% of patients fully exposed |
-| **F: physical radio** | Shield losses from power, distance, body loss and fading; ordinary vs MIMO spy | Ordinary spy: nothing at any distance. MIMO spy (25 dB): 5% of pairings at jam 0 dBm, 31% at -10 dBm. The Guardian needs 52-72 dB self-interference cancellation |
-| **G: frequency hopping** | BLE channel jumps (CSA #2) against 4 spies: 1 or 3 cheap sniffers, a parked radio, a wideband radio | Hopping hides nothing: 3 sniffers or a wideband radio record 100% without shield; 1 sniffer about 1/3. The shield only needs the current channel (15.7 dB less power) |
+| Where AES runs | Hardware | Hardware |
+| Where the handshake (ECDH) runs | Firmware | Hardware |
+| Can it be updated? | In theory yes, with unknown cost and risk | No |
+| Role of the Guardian | Protection while the update is not proven safe | The only possible protection |
+| Until when | Until the implant is replaced (5 to 8 years) | Until the implant is replaced (5 to 8 years) |
 
-How it works:
+## Sources for this chapter
 
-- **Protocol model** (`core/protocol.py`): the three phases of BLE Secure Connections pairing, plus later encrypted connections, with real message order, sizes and clear/encrypted status.
-- **Synthetic telemetry** (`core/telemetry.py`): battery, heart rate, pacing percentage, lead impedance and arrhythmia episodes. These values are **made up** and do not come from any real patient or manufacturer.
-- **Devices** (`latticeheart/devices/`): `Implant`, `Guardian`, `Phone` and `Hospital` are real objects with their own keys and rules. The Guardian is read-only (it has no way to send commands), keeps the implant's LTK, turns the shield on for every exchange it starts and seals each reading with ML-KEM-768. The phone only carries sealed packets.
-- **Air and shield**: `Air` delivers every packet to the devices and records, for the spy, only the packets the `Shield` did not jam. How the spy's luck is spread is a choice (`spy="independent"`, `"per_exchange"` or `"fixed_position"`). `RadioShield` (`devices/radio.py`) instead decides each packet from power, distance, body loss and fading.
-- **The attacker** (`latticeheart/attacks/quantum_attacker.py`) only uses what was recorded over the air and from the phone's uploads. Since no quantum computer can run Shor's algorithm yet, a `QuantumOracle` stands in for it by returning the private key for a captured ECDH public key. It never works for ML-KEM.
+- Katz, D.; Akiyama, T. (2007). *Pacemaker Longevity: The World's Longest-Lasting VVI Pacemaker*. Annals of Noninvasive Electrocardiology, 12(3). https://pmc.ncbi.nlm.nih.gov/articles/PMC6931941
+- Mosca, M.; Piani, M. (2026). *Quantum Threat Timeline Report*, 7th edition. Global Risk Institute / evolutionQ. Summary: https://yellow.com/news/bitcoin-quantum-break-risk-10-years
+- Babbush, R.; Neven, H. (2026). *Safeguarding cryptocurrency by disclosing quantum vulnerabilities responsibly*. Google Research. https://research.google/blog/safeguarding-cryptocurrency-by-disclosing-quantum-vulnerabilities-responsibly/
+- QuTech (2026). *What do new quantum resource estimates mean for encryption?* https://qutech.nl/2026/04/09/expert-commentary-what-do-new-quantum-resource-estimates-mean-for-encryption/
+- NIST IR 8547 (final, 2026). Summary: https://quantumcomputingreport.com/nist-releases-final-ir-8547-establishing-definitive-post-quantum-cryptography-transition-timeline-and-deprecation-schedules/
+- The Quantum Insider (Dec 14, 2026). *U.S. Restricts Exports of Critical Quantum Computing Technologies*. https://thequantuminsider.com/2026/12/14/u-s-restricts-exports-of-critical-quantum-computing-technologies/
 
-## Example: one night, step by step
+# 5. Proposal: the Guardian Device
 
-`scripts/trace_one_night.py` follows a single telemetry reading from the implant to a future quantum attacker. All values below are **synthetic** (simulated patient, seed 7, day 4). The telemetry is the same on every run; keys and encrypted bytes change each time because they are random.
+## 5.1 What it is
 
-1. **`telemetry.py`** creates the day's reading.
-2. **`to_bytes()`** packs it into a compact binary form.
-3. **`protocol.py`** pairs the devices once and sends the bytes encrypted in a nightly connection.
-4. The **Transcript** shows everything a radio recorder captured: what was in the clear and what was encrypted.
-5. The **attacker** uses only that recording plus the `QuantumOracle` to rebuild the key and decrypt the night.
+The Guardian is an external device, worn by the patient, that sits between the implant and the hospital. It does not touch the implant and needs no surgery. It is **temporary**: a bridge until the implant is replaced by a model with post-quantum cryptography inside (chapter 4, 5 to 8 years).
 
-```
-$ python scripts/trace_one_night.py
-STEP 1 - telemetry.py: what the implant measured today
-  day 4 | battery 100.0% | heart rate avg 75 (min 61, max 106) bpm | pacing 12% | lead impedance 591 ohms
-  episode: ATRIAL_TACHYCARDIA for 1196 s, peak 183 bpm
+## 5.2 How it works: a secure translator
 
-STEP 2 - to_bytes(): the same reading packed into 18 bytes
-  04 00 10 27 4b 3d 6a 0c 32 4f 02 01 02 ac 04 00 00 b7
-
-STEP 3 + 4 - protocol.py: what went over the air (what a recorder captures)
-  [pairing] Pairing Request    Reader/App   7 B clear      01 03 00 09 10 07 07
-  [pairing] Pairing Response   Implant      7 B clear      02 03 00 09 10 07 07
-  [pairing] Public Key         Reader/App  64 B clear      31 3e 11 f2 0d da d4 31 9a 5f a9 ba 82 34 eb 54 78 49 50 26 d7 c3 68 a6 ...
-  [pairing] Public Key         Implant     64 B clear      be b6 62 b4 83 0c 91 27 43 7c 9f 64 f7 36 b1 e0 3c 4d d0 4a c3 61 eb f9 ...
-  [pairing] Pairing Confirm    Implant     16 B clear      26 94 10 18 2a a6 b8 e2 7f d4 71 83 ef b2 a4 65
-  [pairing] Pairing Random     Reader/App  16 B clear      ae 53 a2 ea 1a 83 20 d9 1c 03 46 40 34 51 62 4f
-  [pairing] Pairing Random     Implant     16 B clear      fb e2 ac bb d8 38 1e 68 5b a6 d1 ac d0 58 4f ee
-  [pairing] DHKey Check        Reader/App  16 B clear      2d 7c dc a9 01 52 f6 2e 75 3a 1d 16 fb 70 ae 2a
-  [pairing] DHKey Check        Implant     16 B clear      3c b7 fd aa 2b f1 1d ab c3 d6 84 eb 95 eb 05 65
-  [pairing] Key Distribution   Implant     49 B ENCRYPTED  66 e2 d4 8f 19 8a 70 3f 1e d9 33 ef 5e ba 0e f6 78 aa fd 46 91 4c 74 3c ...
-  [night 1] LL_ENC_REQ         Reader/App  12 B clear      94 3a 5b c7 33 b3 44 ea d1 53 44 7f
-  [night 1] LL_ENC_RSP         Implant     12 B clear      f2 c7 1c 79 40 95 bc 8a 62 92 c7 96
-  [night 1] Data               Implant     35 B ENCRYPTED  09 bc 59 17 2c 38 10 97 98 79 79 67 19 2c e3 11 cd d6 b5 f8 35 3c 29 f4 ...
-  -> the telemetry is inside the last 'Data' packet: unreadable without the key.
-
-STEP 5 - years later: attacker + quantum computer, using only the recording
-  rebuilt the key (LTK): True
-  decrypted: battery 100.0%, heart rate avg 75 bpm, episodes ['ATRIAL_TACHYCARDIA']
-  identical to what the implant sent: True
-```
-
-## Example: the full Guardian flow
-
-`scripts/trace_guardian_night.py` runs the device objects end to end: clinic pairing with the shield on, three nights of shield on → read → shield off → seal → phone → hospital, then the quantum attacker. Synthetic data, shield effectiveness 90% (an assumption). Run it with `--shield 0` to compare with no shield.
-
-```
-$ python scripts/trace_guardian_night.py
-Shield effectiveness: 90%  (an assumption, see README)
-
-STEP 1 - clinic: Guardian pairs with the implant, shield ON
-  [pairing] Pairing Request    Guardian    7 B clear     -> recorded by spy
-  [pairing] Pairing Response   Implant     7 B clear     -> JAMMED (spy got nothing)
-  [pairing] Public Key         Guardian   64 B clear     -> recorded by spy
-  [pairing] Public Key         Implant    64 B clear     -> JAMMED (spy got nothing)
-  [pairing] Pairing Confirm    Implant    16 B clear     -> JAMMED (spy got nothing)
-  [pairing] Pairing Random     Guardian   16 B clear     -> recorded by spy
-  [pairing] Pairing Random     Implant    16 B clear     -> JAMMED (spy got nothing)
-  [pairing] DHKey Check        Guardian   16 B clear     -> recorded by spy
-  [pairing] DHKey Check        Implant    16 B clear     -> JAMMED (spy got nothing)
-  [pairing] Key Distribution   Implant    49 B ENCRYPTED -> JAMMED (spy got nothing)
-
-STEP 2 - each night: shield ON -> implant sends telemetry -> shield OFF
-  [night 1] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
-  [night 1] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 1] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
-  [night 2] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
-  [night 2] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 2] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
-  [night 3] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
-  [night 3] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 3] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
-  The Guardian received every packet (it holds the LTK) and decrypted the telemetry.
-
-STEP 3 - the Guardian seals each reading with ML-KEM-768 (only the hospital can open it)
-  night 1: sealed packet of 1128 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
-  night 2: sealed packet of 1128 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
-  night 3: sealed packet of 1128 bytes (1088 ML-KEM + 12 nonce + data + 16 tag)
-
-STEP 4 - the phone only carries the packets; the hospital opens them
-  day 1: battery 100.0%, heart rate 67 bpm (min 58, max 108), pacing 18%, episodes: none
-  day 2: battery 99.77%, heart rate 67 bpm (min 53, max 110), pacing 10%, episodes: none
-  day 3: battery 99.87%, heart rate 75 bpm (min 66, max 135), pacing 12%, episodes: none
-  identical to what the implant measured: True
-
-STEP 5 - years later: quantum attacker with everything it recorded
-  radio: 12 of 19 packets were jammed
-  radio: rebuilt the implant's LTK: False
-  radio: nights read: 0 of 3
-  phone uploads (ML-KEM): opened 0 of 3
-```
-
-## Scenario E: where the spy stands
-
-The shield in Scenario D jams each implant packet **independently**, like a separate coin flip. That is optimistic: a real spy's luck is not random packet by packet. Scenario E keeps the same average (the spy loses the same share of packets) and changes only **how the losses are grouped**. The three spy models live in `latticeheart/devices/air.py`:
-
-| Spy model | The coin is flipped... | Stands for |
+| Hop | How the Guardian talks | Why |
 |---|---|---|
-| `independent` | once per packet (the original model) | random interference; optimistic |
-| `per_exchange` | once each time the shield turns on | a spy whose position or radio conditions change night to night |
-| `fixed_position` | once, for good | a spy next door with a good antenna; pessimistic, probably closest to a targeted attack |
+| Implant ↔ Guardian | Bluetooth with ECDH P-256 | It is the only way the implant understands |
+| Guardian → phone → hospital | ML-KEM-768 (official standard FIPS 203): the post-quantum replacement for ECDH | Resistant to quantum computers |
+| Guardian updates | Signed with ML-DSA (official standard FIPS 204): a post-quantum digital signature | Proves the software came from whoever should have sent it |
 
-```
-$ python scripts/run_scenarios.py      (Scenario E part)
-SCENARIO E - WHERE THE SPY STANDS
-========================================================================
-  1000 simulated patients per cell, 10 nights each.
-  Every spy loses the same share of implant packets on average; only HOW the
-  losses are grouped changes.
+The Guardian keeps the implant's key (LTK). The phone only carries sealed packets it cannot open. This decision, and the rejected alternative of keeping the key on the phone, are explained in [chapter 6](#6-threat-model-of-the-guardian-what-if-someone-attacks-the-guardian-itself).
 
-  Shield 50%:
-    spy model                    | pairings broken | nights read
-    independent (each packet)    |           27.6% |        6.7%
-    per exchange (each night)    |           47.0% |       24.0%
-    fixed position (for good)    |           50.5% |       50.5%
+## 5.3 One night of the Guardian
 
-  Shield 90%:
-    spy model                    | pairings broken | nights read
-    independent (each packet)    |            1.2% |        0.0%
-    per exchange (each night)    |            9.0% |        0.8%
-    fixed position (for good)    |            9.2% |        9.2%
+1. **Shield on.** The Guardian starts making noise on the channel where the implant will talk.
+2. **Reading.** The implant sends the night's telemetry (battery, rhythm, pacing, arrhythmia episodes). The Guardian receives all of it, because it knows the noise it makes itself.
+3. **Shield off.** The shield never stays on after the exchange.
+4. **Sealing.** The reading is sealed with ML-KEM-768 for the hospital: it goes into an "envelope" only the hospital's key opens. In the simulator, a 12-byte reading becomes a 1,128-byte packet.
+5. **Delivery.** The phone carries the packet to the hospital, which opens it and receives exactly what the implant measured.
 
-  Shield 99%:
-    spy model                    | pairings broken | nights read
-    independent (each packet)    |            0.0% |        0.0%
-    per exchange (each night)    |            0.2% |        0.0%
-    fixed position (for good)    |            0.7% |        0.7%
+The first pairing with the Guardian is done **at the clinic, with the shield on**, so the new key has never been recorded by anyone.
 
-  Reading: with a spy that lives next door (fixed position), the shield does not
-  protect a few patients a little, it protects most patients fully and leaves the
-  rest FULLY exposed (every night). For that spy, "pairings broken" is simply
-  100% minus the shield's effectiveness. The independent model hid this.
-```
+## 5.4 Security rules
 
-In plain words: against a well-placed spy, a 90% shield does not protect every patient a little, it protects 9 out of 10 patients fully and leaves the 10th **fully exposed for every night**. For that spy, the share of broken pairings is simply 100% minus the shield's effectiveness, so the shield has to be close to 100% to matter. The truth for a real shield is somewhere between the three rows, and unknown.
+- **Read-only:** the Guardian never programs the implant or forwards commands. In the simulator, any attempt is refused, and an automated test guarantees it.
+- **Fail-safe:** if the Guardian is stolen, runs out of battery or is hacked, the implant keeps working normally. The worst case is going back to the risk the patient already has today.
+- **Shield with limits in hardware:** low power, short duration, automatic shutoff and clinic mode (details in chapter 6).
 
-The same flow, one patient, with a `per_exchange` spy that got lucky during the clinic pairing (shield seed 2): it records the whole pairing and night 1, then loses nights 2 and 3.
+## 5.5 Where artificial intelligence comes in
 
-```
-$ python scripts/trace_guardian_night.py --spy per_exchange --shield-seed 2
-Shield effectiveness: 90%  (an assumption, see README) | spy model: per_exchange
+The AI does **not** fix the cryptography and does **not** detect someone who only listens. It is a watchman in two layers:
 
-STEP 1 - clinic: Guardian pairs with the implant, shield ON
-  [pairing] Pairing Request    Guardian    7 B clear     -> recorded by spy
-  [pairing] Pairing Response   Implant     7 B clear     -> recorded by spy
-  [pairing] Public Key         Guardian   64 B clear     -> recorded by spy
-  [pairing] Public Key         Implant    64 B clear     -> recorded by spy
-  [pairing] Pairing Confirm    Implant    16 B clear     -> recorded by spy
-  [pairing] Pairing Random     Guardian   16 B clear     -> recorded by spy
-  [pairing] Pairing Random     Implant    16 B clear     -> recorded by spy
-  [pairing] DHKey Check        Guardian   16 B clear     -> recorded by spy
-  [pairing] DHKey Check        Implant    16 B clear     -> recorded by spy
-  [pairing] Key Distribution   Implant    49 B ENCRYPTED -> recorded by spy
+1. **Radio:** who is trying to talk to the implant (pairings, connections, strange commands).
+2. **Implant state:** changes outside that patient's normal in the telemetry (battery dropping fast, rhythm changed with no clinic visit).
 
-STEP 2 - each night: shield ON -> implant sends telemetry -> shield OFF
-  [night 1] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
-  [night 1] LL_ENC_RSP         Implant    12 B clear     -> recorded by spy
-  [night 1] Data               Implant    29 B ENCRYPTED -> recorded by spy
-  [night 2] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
-  [night 2] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 2] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
-  [night 3] LL_ENC_REQ         Guardian   12 B clear     -> recorded by spy
-  [night 3] LL_ENC_RSP         Implant    12 B clear     -> JAMMED (spy got nothing)
-  [night 3] Data               Implant    29 B ENCRYPTED -> JAMMED (spy got nothing)
-  The Guardian received every packet (it holds the LTK) and decrypted the telemetry.
+In the simulator, the best option was a small personal AI (96 bytes) that learns each patient's normal. How it works is explained, without technical terms, in section 5.6. It tied with simple rules on known attacks and was the only one to catch an attack designed to slip past the rules (chapter 7). When the AI sees something, it warns the patient and the clinic. It does not stop the attack, because the Guardian cannot change the implant's rules.
 
-STEP 5 - years later: quantum attacker with everything it recorded
-  radio: 4 of 19 packets were jammed
-  radio: rebuilt the implant's LTK: True
-  radio: nights read: 1 of 3
-    stolen -> day 1: battery 100.0%, heart rate 67 bpm (min 58, max 108), pacing 18%, episodes: none
-  phone uploads (ML-KEM): opened 0 of 3
-```
+## 5.6 The AI, explained without technical terms
 
-With `--spy fixed_position --shield-seed 2` the same spy is never jammed and reads all 3 nights.
+### What kind of AI is it?
 
-## Phase 4: simulated attacks and the labeled dataset
+It is not a chat AI, like a chatbot. It is a very small AI, the kind that **learns what is normal** and warns when something departs from it. The technical name is **anomaly detection**. It fits on a small chip, because it stores only 96 bytes, less than a short text message.
 
-Besides the silent recorder, the attacker can now **act**. All attacks exist only inside the simulation and are modeled at the level of "which packets are sent and what the implant does with them".
+### What does it look at?
 
-| Attack | What happens in the simulation | What the Guardian can notice |
+Once a day, the Guardian notes 12 numbers about that day:
+
+- **On the radio:** how many times someone tried to connect to the implant, how many pairing attempts there were, how many commands arrived, how many unknown devices appeared, how many connections failed the cryptography and how many were refused.
+- **In the implant (from the night's reading):** how much the battery dropped, the average and minimum heart rate, the pacing percentage, whether the programmed rhythm changed and the lead impedance (a sign that the electrode is fine).
+
+### How does it learn?
+
+During the first **60 days** after pairing at the clinic, the AI only watches. For each of the 12 numbers, it stores two things: that person's **typical value** (the median, the middle value) and **how much it usually varies** from one day to the next. That is why it is **personal**: the normal of an 80-year-old patient is not the normal of a 30-year-old.
+
+### How does it decide something is wrong?
+
+Every day, it compares each number with the person's normal and asks: **"how many times the usual variation is this away from typical?"** If any number is **6 times** or more away, it raises the alarm and says which number it was.
+
+Example: a patient usually has 3 connection attempts per day, varying by about 2 either way. One day there are 18. That is 7.5 times the usual variation away from typical, so it warns: "connections out of the ordinary". Five connections (1 times the variation) trigger nothing.
+
+### Does it keep learning?
+
+**No, and that is on purpose.** After the 60 days, what it learned is **frozen**. If it kept learning on its own, a patient attacker could slowly "teach" the AI, raising the attack little by little until it thought that was normal.
+
+The only exception is the **clinic visit**. When the doctor changes a setting, heart rate and pacing really change. So for the 14 days after the visit, the AI ignores those three numbers and then relearns their new normal. Everything else stays frozen. On the day of the visit it is in **clinic mode**: it raises no alarm, because changes there are expected.
+
+### What does it do when it sees something?
+
+It **warns** the patient (on the phone) and the clinic. It **does not block** the attack, because the Guardian cannot send anything to the implant (it is read-only). Besides warning, an alarm **turns the radio shield on by itself** for a short time (decided on December 22, 2026). The exception is the clinic: there the Guardian is in **clinic mode**, and the AI only warns, so as not to get in the doctor's way.
+
+### What can it not do?
+
+- **It does not see someone who only listens.** A silent recorder changes none of the 12 numbers.
+- **It does not fix the cryptography.** It only watches.
+- **Far from the Guardian, it sees little.** If the attack happens out of the Guardian's radio range, only the night's reading is left.
+- **It makes mistakes sometimes.** With real heart rates from volunteers (section 7.7), it gave about 2 false alarms per person per year, on days when the heart was quite different from normal with no attack at all.
+
+### Why not a bigger AI?
+
+We also tested a "global" AI, trained on the normal days of many patients (the technical name is **Isolation Forest**). It was **2,000 times larger**, caught fewer attacks and gave about 8 false alarms per patient per year. We also compared it with **fixed rules** written by hand, such as "20 or more connections in a day is an attack". The rules tied with the personal AI on known attacks, but caught nothing of an attack designed to stay just below the limit (the "stealthy drain"). The personal AI caught 72.6% of that attack, because for that person 16 connections in a day is already strange (chapter 7).
+
+**In one sentence:** it is a small, personal AI that learns each patient's normal in the first 60 days, then freezes what it learned and warns when any of the day's numbers is very far from that normal.
+
+## 5.7 Where the AI runs: on the Guardian, on the phone or in the cloud?
+
+*Decided on December 23, 2026: the AI runs on the Guardian itself.*
+
+The AI gives the same answers wherever it runs, because the math is the same. What changes is **when** it receives each day's data, whether the shield can be turned on in time and **where** the patient's health data ends up. "Cloud" means a computer belonging to the clinic or a company, reached over the internet.
+
+### The data path
+
+- **Guardian:** reads the implant every night, so it always has the data. It also listens to the radio live and notices at once a strange device trying to talk to the implant.
+- **Phone:** receives the data only on nights when it is near the Guardian. Today it only carries closed packets to the hospital and cannot read them. For the AI to run on it, the phone would have to **open** those packets, and the health data would be left open on the phone.
+- **Cloud:** needs the phone to be near the Guardian **and** online. The order to turn on the shield has to travel back, also through the phone.
+
+### What the simulator showed
+
+We took the alarms the per-patient AI raised on the attacks of chapter 7 and replayed them as if it ran in each place. For the phone and the internet we used **assumptions**: phone near the Guardian on 90% of nights, internet on 95%, and a 1% chance per night that the phone disappears for 3 to 7 days (travel, loss, broken phone). Of the 306 active attacks, the AI caught 268.
+
+| | On the Guardian | On the phone | In the cloud |
+|---|---|---|---|
+| Alarm and shield on the same night | 100% | 86% | 81% |
+| Alarm only after the attack was over | 0% | 14% | 19% |
+| Longest delay | 0 nights | 5 nights | 5 nights |
+| Health data leaving the Guardian per year | about 400 bytes (alarms only) | about 17,500 bytes, open on the phone | about 17,500 bytes, over the internet |
+| Works without internet | yes | yes | no |
+| Listens to the radio live | yes | no | no |
+
+Almost all simulated attacks last **a single night**. So any delay means the alarm, and the shield, arrive when the attack is already over. With a less present phone (near on 60% of nights, internet on 80%), the alarm arrives late 44% of the time on the phone and 53% in the cloud. On the Guardian it stays at 0%.
+
+### Does it fit on a small device?
+
+Yes, with room to spare. Counting operations (this is an **estimate**, not a measurement on a real chip):
+
+- **Memory:** at most about 3 KB (3,144 bytes), counting the AI itself (96 bytes), the 60 days stored while it learns and the 14 days stored for relearning after the clinic.
+- **Work:** the daily check is 48 calculations, about 10 millionths of a second. All of the learning takes less than 1 millisecond.
+- **On ordinary Bluetooth chips** (manufacturer Nordic Semiconductor): on the nRF52840, a mid-range chip with 256 KB of memory, the AI uses 1.2% of the memory. On the nRF52805, the smallest in the line, with 24 KB, it uses 13%. The larger global AI, tested in chapter 7, would not fit on that small chip: it would need 9 times its memory.
+
+What weighs on the Guardian's chip is not the AI but the rest: Bluetooth and ML-KEM. So the Guardian will probably need a chip the size of the nRF52840 anyway.
+
+### What each option gains and loses
+
+- **On the Guardian (chosen):** alarm and shield on the same night, works without internet, listens to the radio live, and health data does not leave the device, only the alarms. It loses: updating the AI requires updating the Guardian's program, with a digital signature (ML-DSA, the "signature" that proves the update came from the maker).
+- **On the phone:** more computing power, but it arrives late when the phone is far away and leaves health data open on the phone, which is a weak safe. This undoes one of the design rules (section 6.2: the phone only carries closed packets).
+- **In the cloud:** allows comparing many patients and updating the AI without touching the Guardian. But it depends on the internet and arrives even later. The hospital already receives the telemetry every night, so the privacy loss is smaller than it seems: what leaves in addition are the radio counts.
+
+### A possible combination
+
+The AI that **decides** and turns on the shield stays on the Guardian. The hospital, which already receives the closed data every night, can run a **second check**, slower, looking at many patients together. If the Guardian is stolen or breaks, that check at the hospital still sees something. This combination was not simulated.
+
+### Limits of this comparison
+
+The chances of the phone being near and online are assumptions. Each night is treated as a single moment, without counting minutes. The chip estimate counts operations instead of measuring a real chip.
+
+## 5.8 What is new in this proposal
+
+External guardians have been proposed before (Cloaker 2008, IMDGuard 2011, Amulet 2012), as have radio shields (Gollakota and colleagues, 2011) and anomaly detection for implants (MedMon, 2013). What is new here is:
+
+- the reason: the post-quantum transition and the "harvest now, decrypt later" attack;
+- the combination of ML-KEM, shield and AI in a temporary device;
+- the per-patient AI, small enough for a low-power chip (about 3 KB of memory, section 5.7);
+- the results measured in simulation, including where the proposal does **not** work.
+
+# 6. Threat model of the Guardian: what if someone attacks the guardian itself?
+
+## 6.1 Why this chapter exists
+
+The Guardian is the **heart** of the proposal. It does three things in one device:
+
+1. **Post-quantum bridge:** it talks to the implant over Bluetooth, the old way (ECDH), and to the hospital the new way, which resists the quantum computer (ML-KEM).
+2. **Radio shield:** it deliberately makes radio noise (*jamming*) around the implant during each exchange, so nobody can record it.
+3. **AI watchman:** it notices strange devices nearby and suspicious changes in the implant.
+
+But a device that protects also becomes a **target**. And the Guardian lives **outside the body**: it can be stolen, lost, opened, connected to the internet and updated. So the question of this chapter is:
+
+> **Can the Guardian be hacked? Through where? And what happens to the patient if it is?**
+
+**Short answer:** yes, the Guardian is **easier to attack** than the implant. It has more code, more connections, and anyone can get their hands on it. The project's goal is not to make an unhackable Guardian (no such thing exists). The goal is that, **if it is hacked, the damage is small**: the patient's heart keeps beating normally and the attacker gains as little as possible.
+
+### What a "threat model" is
+
+It is an organized list that answers four questions:
+
+1. **What are we protecting?** (the "treasures")
+2. **Who can attack, and with what resources?**
+3. **Where can it be attacked?** (the "attack surfaces")
+4. **What do we do to prevent or reduce the damage?** (the "defenses")
+
+## 6.2 What we are protecting (the treasures)
+
+| Treasure | Why it matters | Where it lives |
 |---|---|---|
-| `passive_recording` | A silent antenna records the air | **Nothing.** It sends no packet, so only the shield helps |
-| `fake_pairing` | An unknown device pairs using "Just Works" | A pairing request from an unknown device |
-| `battery_drain` | An unknown device opens thousands of connections | A flood of connection requests; next night, a battery drop |
-| `malicious_command` | Fake pairing, then an unscheduled change of the lower rate setting | Pairing + command from an unknown device; next night, the pacemaker paces ~100% |
-| `replay` | An old clinic command is re-sent with a spoofed clinic address | The implant rejects it (new session key, integrity check fails) |
-| `stealthy_drain` | A few connections a day (12-19), staying just under a known alarm threshold of 20 | A small number of connection requests from an unknown device |
+| **The pacemaker working** | It is the patient's life. Nothing may interfere with pacing the heart. | Inside the implant. The Guardian **does not control** it. |
+| **The Bluetooth key with the implant (LTK)** | Whoever has this key reads everything the implant sends, including old recordings, **without needing a quantum computer**. | Inside the Guardian. **It is the Guardian's most valuable treasure.** |
+| **The Guardian's keys with the hospital** (ML-KEM, to seal packets, and ML-DSA, to sign) | Whoever has these keys can impersonate the Guardian or the hospital. | Inside the Guardian and on the hospital's server. |
+| **The health data** | Heart rate, arrhythmia episodes, battery. Sensitive personal data, protected by the LGPD (Brasil's data protection law). | On the Guardian (briefly) and at the hospital. |
+| **The implant's battery** | If it runs out early, the patient needs surgery to replace the generator. | Inside the implant. |
+| **Availability of monitoring** | If the data does not reach the hospital, a heart problem may go unnoticed. | The Guardian → phone → hospital path. |
 
-Two implant rules are **unknown** (manufacturers do not publish them), so they are parameters: whether pairing is open to anyone (`pairing_open`) and whether any bonded device may change settings (`bonded_devices_can_program`). Both default to open, the worst case. Use `--closed-pairing` to compare.
+Note one important thing: **the LTK now lives in the Guardian.** Before, it lived on the patient's phone. This means the Guardian does not create this risk, it **moves the risk**. If the Guardian keeps the key better than an ordinary phone does, the patient comes out ahead.
 
-### Each attack, step by step
+### Design decision: why the key does not stay on the phone
 
-```
-$ python scripts/trace_attacks.py
-SETUP - clinic paired and programmed the implant; the Guardian paired with the shield on
-  night 1 (normal): battery 100.0% | heart rate 70 bpm (min 60) | pacing 20% | lower rate 50 bpm
+*Decided on December 20, 2026.*
 
-ATTACK 1 - passive_recording: a silent antenna records the air; it sends nothing
-  attacker sent:   nothing
-  implant replied: nothing
-  outcome:         {'event': 'passive_recording', 'packets_sent': 0}
-  Guardian radio:  nothing unusual
-  night 2:        battery 99.96% | heart rate 68 bpm (min 56) | pacing 21% | lower rate 50 bpm
+The LTK always stays with **whoever talks directly to the implant over Bluetooth**. Keeping the key on the phone means the phone keeps talking to the implant, and the Guardian is left out of the conversation. We chose **not** to do this for three reasons:
 
-ATTACK 2 - fake_pairing: an unknown device pairs with the implant using 'Just Works'
-  attacker sent:   {'CONNECT_IND': 1, 'Pairing Request': 1, 'Public Key': 1, 'Pairing Random': 1, 'DHKey Check': 1}
-  implant replied: {'Pairing Response': 1, 'Public Key': 1, 'Pairing Confirm': 1, 'Pairing Random': 1, 'DHKey Check': 1, 'Key Distribution': 1}
-  outcome:         {'event': 'fake_pairing', 'device': 'Unknown-9b49', 'bonded': True}
-  Guardian radio:  {'radio_connect_requests': 1, 'radio_pairing_requests': 1, 'radio_unknown_devices': 1}
-  night 3:        battery 99.75% | heart rate 63 bpm (min 51) | pacing 23% | lower rate 50 bpm
+1. **The shield would be much worse.** Bluetooth hops among 40 channels. When the Guardian is the one talking to the implant, it knows which channel each message will be on and makes noise only on that channel, at that moment (see 6.6). If the phone were talking, the Guardian would not know the channel and would have to block the whole 2.4 GHz band (the radio band of Bluetooth and Wi-Fi). That uses much more battery, disrupts Wi-Fi and other people's medical devices, and would be even harder to get approved by Anatel or the FCC (the US equivalent of Anatel).
+2. **The phone is a worse safe.** It has dozens of apps, is always online, can catch malware, gets lost often, and its system is controlled by another company (Google or Apple), not by the project. The Guardian is a simple device made only for this, with a security chip (*secure element*, the same kind of chip that protects the keys in bank cards).
+3. **The AI would see less.** Outside the conversation, the Guardian would only "overhear" the radio and would not read the implant's data directly. Layer 2 of the AI (the implant watchman: battery, settings, heart rate) would depend on the phone.
 
-ATTACK 3 - battery_drain: an unknown device opens thousands of connections
-  attacker sent:   {'CONNECT_IND': 2238}
-  implant replied: nothing
-  outcome:         {'event': 'battery_drain', 'device': 'Unknown-34d2', 'connections': 2238, 'battery_lost_percent': 1.119}
-  Guardian radio:  {'radio_connect_requests': 2238, 'radio_unknown_devices': 1}
-  night 4:        battery 98.64% | heart rate 68 bpm (min 59) | pacing 28% | lower rate 50 bpm
+**Alternative considered and rejected: the "simplified Guardian".** The phone would keep the key and do ML-KEM with the hospital (an app can do that), and the Guardian would be just shield + AI. It would be cheaper and easier to build, but would have a weaker shield and the key in a less secure place. It is recorded as an option for comparison in the study.
 
-ATTACK 4 - malicious_command: fake pairing, then an unscheduled change of the lower rate
-  attacker sent:   {'CONNECT_IND': 2, 'Pairing Request': 1, 'Public Key': 1, 'Pairing Random': 1, 'DHKey Check': 1, 'LL_ENC_REQ': 1, 'Command': 1}
-  implant replied: {'Pairing Response': 1, 'Public Key': 1, 'Pairing Confirm': 1, 'Pairing Random': 1, 'DHKey Check': 1, 'Key Distribution': 1, 'LL_ENC_RSP': 1}
-  outcome:         {'event': 'malicious_command', 'device': 'Unknown-cac8', 'applied': True, 'lower_rate_bpm': 100}
-  Guardian radio:  {'radio_connect_requests': 2, 'radio_pairing_requests': 1, 'radio_commands': 1, 'radio_unknown_devices': 1}
-  night 5:        battery 98.75% | heart rate 101 bpm (min 100) | pacing 100% | lower rate 100 bpm
+**The phone's role in the project:** only a **mail carrier**. It takes to the hospital the packet the Guardian already sealed with ML-KEM, without being able to open it (see 6.5.4).
 
-ATTACK 5 - replay: an old clinic command is re-sent, pretending to be the clinic
-  attacker sent:   {'CONNECT_IND': 1, 'LL_ENC_REQ': 1, 'Command': 1}
-  implant replied: {'LL_ENC_RSP': 1, 'LL_TERMINATE_MIC_FAILURE': 1}
-  outcome:         {'event': 'replay', 'applied': False}
-  Guardian radio:  {'radio_connect_requests': 1, 'radio_commands': 1, 'radio_clinic_packets': 3, 'radio_failed_encryptions': 1}
-  night 6:        battery 98.92% | heart rate 63 bpm (min 51) | pacing 23% | lower rate 50 bpm
+## 6.3 Who can attack
 
-ATTACK 6 - stealthy_drain: a few connections a day, staying under a known alarm threshold
-  attacker sent:   {'CONNECT_IND': 13}
-  implant replied: nothing
-  outcome:         {'event': 'stealthy_drain', 'device': 'Unknown-4f58', 'connections': 13}
-  Guardian radio:  {'radio_connect_requests': 13, 'radio_unknown_devices': 1}
-  night 7:        battery 98.5% | heart rate 69 bpm (min 57) | pacing 26% | lower rate 50 bpm
-```
-
-### The dataset
-
-`scripts/generate_dataset.py` simulates many patients day by day and writes one row per patient per day: what the Guardian observed (radio counts + nightly telemetry) and the true label. Normal days include deliberate noise: legitimate setting changes at clinic visits (every 90 days) and, now and then, a harmless unknown device trying one connection. Attacks that happen while the patient is away from the Guardian (15%) leave no radio trace, only telemetry. Phase 5 uses this dataset to compare a rule-based detector with an anomaly-detection model.
-
-```
-$ python scripts/generate_dataset.py
-Wrote 18250 rows (50 patients x 365 days) to data/dataset.csv
-
-Average of each column per label (what the Guardian saw that day):
-
-  label                days    connects    pairings    commands  failed enc batt drop %    rate chg    pacing %    in range
-  normal              17351        0.04        0.00        0.00        0.00        0.03        0.01       51.68        1.00
-  passive_recording     148        0.00        0.00        0.00        0.00        0.02        0.00       51.06        0.88
-  fake_pairing          158        0.85        0.85        0.00        0.00        0.03        0.00       54.76        0.85
-  battery_drain         155     1748.68        0.00        0.00        0.00        1.06        0.00       53.18        0.87
-  malicious_command     159        1.75        0.87        0.87        0.00        0.02        1.00      100.00        0.87
-  replay                135        0.91        0.00        0.91        0.91        0.02        0.00       51.92        0.91
-  stealthy_drain        144       13.67        0.00        0.00        0.00        0.03        0.00       47.83        0.87
-
-  passive_recording looks exactly like a normal day: a silent recorder leaves no trace.
-```
-
-## Phase 5: rules vs AI
-
-`scripts/run_detection.py` compares three detectors on the same test days (patients 26-50, days 61-365). Patients 1-25 train the global model; each test patient's days 1-60 are their personal baseline.
-
-| Detector | How it works | Size |
+| Attacker | What they have | What they want |
 |---|---|---|
-| **Rules (MedMon-style)** | Six hand-written rules: unknown pairing, 20+ connections, command outside the clinic, failed encryption, setting changed outside the clinic, battery drop > 0.8% | 6 thresholds |
-| **Per-patient baseline (AI)** | Learns each patient's median and spread for 12 columns, alerts when a day is more than 6 spreads away. Frozen after learning, except heart rate and pacing, which it re-learns for 14 days after each clinic visit | 24 numbers |
-| **Global Isolation Forest (AI)** | scikit-learn model trained once on normal days from other patients | ~230 KB |
-
-All three stay quiet on clinic days ("clinic mode").
-
-```
-$ python scripts/run_detection.py
-STEP 1 - dataset: 18250 days (50 synthetic patients x 365 days)
-STEP 2 - split: patients 1-25 train the global model; patients 26-50 are tested
-         on days 61-365 (7625 days). Days 1-60 are each test patient's baseline.
-
-STEP 3 - share of days with an alert (higher is better for attacks, lower for normal days)
-
-                                Rules (MedMon-style)     Per-patient baseline (AI)  Global Isolation Forest (AI)
-  normal                                        0.0%                          0.0%                          2.1%
-  passive_recording                             0.0%                          0.0%                          0.0%
-  fake_pairing                                 80.3%                         80.3%                         42.4%
-  battery_drain                                95.2%                         91.9%                         75.8%
-  malicious_command                           100.0%                        100.0%                         88.2%
-  replay                                       93.8%                         93.8%                          0.0%
-  stealthy_drain                                0.0%                         72.6%                         54.8%
-  false alarms/year                              0.0                           0.0                           7.6
-
-  Attacks that happened AWAY from the Guardian (only the nightly telemetry can show them):
-  fake_pairing                                  0.0%                          0.0%                          0.0%
-  battery_drain                                57.1%                         28.6%                          0.0%
-  malicious_command                           100.0%                        100.0%                          0.0%
-  replay                                        0.0%                          0.0%                          0.0%
-  stealthy_drain                                0.0%                          0.0%                          0.0%
-
-STEP 4 - does it fit on a small chip?
-
-  Rules (MedMon-style)           model size ~      24 bytes   time per day ~    0.9 microseconds (laptop)
-  Per-patient baseline (AI)      model size ~      96 bytes   time per day ~    1.7 microseconds (laptop)
-  Global Isolation Forest (AI)   model size ~ 227,680 bytes   time per day ~    5.3 microseconds (laptop)
-```
-
-**What this shows (and what it does not):**
-
-- On the attacks we already knew, **simple rules are as good as the AI** or better. For example, they catch battery drains while the patient is away from the Guardian more often, because a fixed "battery dropped > 0.8%" is sharper than a learned spread.
-- The per-patient AI catches the **`stealthy_drain`** that the rules miss completely, because the attacker stayed just under the rules' threshold. That is the real argument for learning each patient's normal: rules are public and fixed, so they can be dodged. A careful attacker could also stay under the AI's threshold, so the advantage is real but limited.
-- A **global** model, not personalized, catches less, raises about 8 false alarms per patient-year and is thousands of times bigger. Personalization matters more than model complexity.
-- **Zero false alarms is a property of our synthetic data**, not a result about real patients. Real days are messier.
-- Nothing detects the **passive recorder**: only the shield works against it.
-
-## Where the AI runs: Guardian, phone or cloud
-
-The per-patient AI gives the same answers wherever it runs. What changes is **when** it gets each day's data, whether the automatic shield can be turned on in time, and where the health data ends up. `scripts/compare_ai_placement.py` replays the AI's own alerts from Phase 5 as if it ran in each place:
-
-- **Guardian:** it reads the implant every night, so it always has the data and sees the radio live.
-- **Phone:** it gets the data only on nights it is near the Guardian, and it would have to open the sealed packets, so health data would sit unsealed on the phone.
-- **Cloud:** it needs the phone near **and** online; its order to turn on the shield has to come back the same way.
-
-The link chances (phone near 90% of nights, internet 95%, a 1% chance per night of a 3-7 day outage) are guesses. Change them with `--phone-near`, `--internet` and `--outage`.
-
-```
-$ python scripts/compare_ai_placement.py
-STEP 1 - dataset: 18250 days; the per-patient AI checked 7625 test days
-STEP 2 - 306 active attacks in the test days; the AI caught 268 of them
-         example: patient 26, replay, days 77-77, AI alerted on day 77
-         example: patient 26, fake_pairing, days 94-94, AI alerted on day 94
-         example: patient 26, replay, days 124-124, AI alerted on day 124
-
-STEP 3 - link guesses: phone near the Guardian 90% of nights, internet 95%,
-         1% chance per night of a 3-7 day outage (trip, lost phone)
-
-STEP 4 - the same alerts, depending on where the AI runs
-
-                                               On the Guardian      On the phone      In the cloud
-  alert + shield the same night                         100.0%             86.2%             81.0%
-  average delay (nights)                                   0.0              0.23              0.31
-  worst delay (nights)                                       0                 5                 5
-  alert only after the attack ended                       0.0%             13.8%             19.0%
-  alert never arrived                                        0                 0                 0
-  health data leaving Guardian (B/year)                    411             17520             17520
-  health data unsealed outside Guardian                     no               yes               yes
-  works without internet                                   yes               yes                no
-  sees the radio live (seconds)                            yes                no                no
-
-STEP 5 - does the per-patient AI fit on a small chip? (estimate from counting operations)
-
-  model 96 B + learning days 2880 B + re-learning days 168 B = 3144 B of memory at most
-  daily check: 48 operations; learning once: about 43,200 chip cycles
-
-  nRF52840 (mid-range Bluetooth chip)    AI uses 1.2% of 256 KB memory, daily check 10.5 us, learning 0.68 ms
-                                         (the big global model would need 86.9% of that memory)
-  nRF52805 (smallest Bluetooth chip)     AI uses 12.79% of 24 KB memory, daily check 10.5 us, learning 0.68 ms
-                                         (the big global model would need 926.4% of that memory)
-```
-
-**What this shows:**
-
-- Most simulated attacks last **one night**, so any delay means the alert, and the shield, comes after the attack is over. On the Guardian that never happens; on the phone it happens about 14% of the time, in the cloud about 19%. With a less reliable phone (`--phone-near 0.6 --internet 0.8`) it goes up to 44% and 53%.
-- The per-patient AI needs about **3 KB of memory** at most and a few microseconds a day, so it fits even the smallest Bluetooth chip. The global Isolation Forest does not fit that chip at all. The chip numbers are estimates from counting operations, not measurements on hardware.
-- The cloud option sends the same daily numbers the hospital already gets, plus the radio counts; the real cost of the phone option is that the data is no longer sealed.
-
-## Real heart rates: does the AI still work?
-
-The synthetic patients get their heart rate from simple random rules. A detector that learns "your normal" could look better on invented data than on real people. We could not find public day-by-day heart-rate data from pacemaker patients, so `scripts/test_real_heart.py` uses public data from wrist wearables of ordinary volunteers:
-
-- **PMData** (Thambawita et al., 2020, CC BY 4.0): 16 people, about 5 months (Nov 2019 - Mar 2020), Fitbit Versa 2, heart rate every 5 seconds. https://datasets.simula.no/pmdata/
-- **Fitabase Fitbit data** (Furberg et al., 2016, CC0): 15 people with heart rate, up to 6 weeks (Mar - May 2016).
-
-Raw samples become 1-minute averages, then one row per person per day (average, minimum, maximum); days with less than 10 hours of data are skipped. The daily summaries are small and are kept in `examples/real_heart_daily_pmdata.csv` and `examples/real_heart_daily_fitbit.csv`, so the test runs without downloading the raw data. Each simulated patient then gets one real person's days. Radio counts, battery, attacks and clinic visits stay simulated, and the pacemaker rule is applied on top: the heart never goes below the lower-rate setting, so a malicious command still shows in the heart rate.
-
-```
-$ python scripts/test_real_heart.py --daily examples/real_heart_daily_pmdata.csv --baseline 60 --min-test-days 75
-STEP 1 - daily summary examples/real_heart_daily_pmdata.csv: 16 people, 2074 good days (at least 600 minutes of data)
-         example, person p01 (152 days):
-           2019-11-01  average  65 bpm  minimum  48  maximum 128  (1421 minutes)
-           2019-11-02  average  61 bpm  minimum  45  maximum 115  (1393 minutes)
-           2019-11-03  average  63 bpm  minimum  46  maximum 123  (1368 minutes)
-           2019-11-04  average  62 bpm  minimum  44  maximum 120  (1414 minutes)
-           2019-11-05  average  63 bpm  minimum  46  maximum 161  (1412 minutes)
-
-STEP 2 - heart rate only: learn from each person's first 60 days, test the rest (pacemaker floor 50 bpm)
-          person | test days | usual avg | spread | usual min | spread | worst day | alarms at 4 / 5 / 6 spreads
-             p01 |        92 |        63 |    3.0 |        50 |    2.0 |      3.7x | 0 / 0 / 0
-             p02 |        85 |        59 |    3.0 |        50 |    2.0 |      4.7x | 1 / 0 / 0
-             p03 |        33 |        67 |    5.9 |        50 |    2.0 |      1.9x | 0 / 0 / 0
-             p04 |        86 |        76 |    3.0 |        55 |    2.0 |      7.5x | 8 / 6 / 3
-             p05 |        80 |        74 |    3.0 |        50 |    2.0 |      9.5x | 2 / 2 / 1
-             p06 |        91 |        60 |    3.0 |        50 |    2.0 |      3.7x | 0 / 0 / 0
-             p07 |        86 |        70 |    5.9 |        50 |    2.0 |      2.0x | 0 / 0 / 0
-             p08 |        77 |        70 |    4.4 |        50 |    2.0 |      3.6x | 0 / 0 / 0
-             p09 |        83 |        69 |    4.4 |        50 |    2.0 |      7.0x | 7 / 4 / 1
-             p10 |        50 |        80 |    4.4 |        56 |    4.4 |      3.8x | 0 / 0 / 0
-             p11 |        60 |      79.5 |    3.7 |        55 |    3.0 |      3.4x | 0 / 0 / 0
-             p12 |        46 |        80 |    4.4 |        57 |    2.0 |      5.0x | 2 / 0 / 0
-             p13 |         7 |      69.5 |    5.2 |        50 |    2.0 |      3.0x | 0 / 0 / 0
-             p14 |        64 |        76 |    5.9 |        57 |    3.7 |      2.4x | 0 / 0 / 0
-             p15 |        84 |        65 |    2.0 |        50 |    2.0 |      5.5x | 1 / 1 / 0
-             p16 |        90 |        71 |    3.0 |        52 |    2.0 |      5.0x | 2 / 0 / 0
-    false alarms per person-year over 1114 test days: 7.5 at 4 spreads, 4.3 at 5, 1.6 at 6 (the AI uses 6)
-
-STEP 3 - full test: 80 simulated patients, 137 days each, heart rate from 10 real people
-                           rules, invented      AI, invented       rules, real          AI, real
-    normal                            0.0%              0.0%              0.0%              0.5%
-    passive_recording                 0.0%              0.0%              0.0%              0.0%
-    fake_pairing                     86.2%             86.2%             86.2%             86.2%
-    battery_drain                    96.2%             88.5%             96.2%             88.5%
-    malicious_command               100.0%            100.0%            100.0%            100.0%
-    replay                           97.1%             97.1%             97.1%             97.1%
-    stealthy_drain                    0.0%             69.0%              0.0%             69.0%
-    false alarms/year                  0.0               0.0               0.0               1.9
-    AI false alarms by column (invented heart rate): none
-    AI false alarms by column (real heart rate): {'heart_rate_avg_bpm': 14, 'heart_rate_min_bpm': 1}
-
-STEP 4 - how much the heart rate changes from day to day (average spread per patient, normal days)
-    heart_rate_avg_bpm   invented  3.38 bpm   real  3.18 bpm   real before the pacemaker floor  3.85 bpm
-    heart_rate_min_bpm   invented  2.11 bpm   real  0.32 bpm   real before the pacemaker floor  2.37 bpm
-
-JSON saved to /tmp/real_pm.json
-```
-
-**What this shows:**
-
-- **Real heart rates bring false alarms that invented ones did not.** Over months, a person's heart rate sometimes moves well away from their usual for a day or a few days (one of the alarms was on January 1st). With the AI's threshold of 6 spreads, that is about **1.6 to 1.9 false alarms per patient-year** (0 with invented data). At 5 spreads it would be 4.3, at 4 spreads 7.5.
-- **Detection of the attacks does not change.** The attacks show in the radio counts and in the lower-rate setting, not in the natural heart rate, so they are caught just as before.
-- The day-to-day spread of the daily average is about the same in real and invented data (about 3-4 bpm). What the invented data lacked are the rare unusual days.
-- The 6-week Fitbit data gives 0 false alarms in 231 test days, but it is too short to see those rare days.
-
-**Limits:** these volunteers do not have pacemakers; a wrist sensor is noisier than an implant; a pacemaker patient's own rhythm may vary differently; 16 people is a small group.
-
-## Phase 6: the final table
-
-`scripts/final_table.py` runs every experiment and puts the results side by side. Each column adds one layer on top of the previous one. "Does it work?" depends only on the implant (open vs closed pairing), never on the Guardian, which is read-only. Shield effectiveness is **assumed** to be 90%; run `python scripts/final_table.py --shield 0.5` to see a weaker shield.
-
-| Attack | Does it work? (open / closed pairing) | No Guardian (today) | Guardian: crypto only | + shield | + AI detector |
-|---|---|---|---|---|---|
-| Silent quantum recorder (radio) | always (it only listens) | 100% of nights read | 100% of nights read | 0% of nights read (1.2% of pairings broken); spy in a fixed good spot: 10.2% | same as + shield (not seen) |
-| Recorded phone uploads | always (it only listens) | exposed (assumed: today's apps use classical TLS) | 0% opened (ML-KEM assumed safe from Shor) | 0% opened (ML-KEM assumed safe from Shor) | 0% opened (ML-KEM assumed safe from Shor) |
-| Fake pairing | 100% / 0% | not seen | not seen | not seen | seen 80.3% (rules: 80.3%) |
-| Battery drain | 100% / 100% | not seen | not seen | not seen | seen 91.9% (rules: 95.2%) |
-| Malicious command | 100% / 0% | not seen | not seen | not seen | seen 100% (rules: 100%) |
-| Replay | 0% / 0% | not seen | not seen | not seen | seen 93.8% (rules: 93.8%) |
-| Stealthy drain | 100% / 100% | not seen | not seen | not seen | seen 72.6% (rules: 0%) |
-
-**Answer** (shield effectiveness assumed 90%, synthetic data):
-
-**Yes, largely, but not completely.**
-
-- Guardian -> hospital: protected. ML-KEM-768 sealed packets were never opened.
-- Implant -> Guardian: still ECDH. The Guardian alone changes nothing here; only the
-  shield can keep a recorder from getting what Shor's algorithm needs, and only if
-  a real shield is as effective as assumed. Against a spy in a fixed good spot,
-  10.2% of patients stay fully exposed (every night): the shield
-  has to be close to 100% effective. That is the open question.
-- Active attacks are NOT prevented: the Guardian is read-only and cannot change the
-  implant's rules. Whether they work depends on the implant (open vs closed pairing).
-  The AI detector only gives warning (0.0 false alarms per patient-year here;
-  rules: 0.0). Simple rules catch the known attacks just as well; the
-  per-patient model adds value against attacks designed to slip under fixed rules.
-- Nothing detects a silent recorder.
-
-## Getting started
-
-Requires **Python 3.10+**.
-
-```bash
-git clone https://github.com/mylycy/LatticeHeart.git
-cd LatticeHeart
-python -m venv .venv
-# Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt      # installs LatticeHeart itself + test tools
-
-python scripts/run_scenarios.py              # scenarios A-G and the conclusion
-python scripts/trace_one_night.py            # one night, step by step (--json trace.json to save)
-python scripts/trace_guardian_night.py       # the full Guardian flow (try --shield 0 or --spy fixed_position)
-python scripts/trace_radio_night.py          # physical shield, packet by packet (try --cancel 25 --jam -10)
-python scripts/trace_hopping.py              # one connection: channel jumps and four spies (try --shield --cancel 25)
-python scripts/trace_attacks.py              # each Phase 4 attack, step by step
-python scripts/generate_dataset.py           # labeled dataset -> data/dataset.csv
-python scripts/run_detection.py              # Phase 5: rules vs AI
-python scripts/compare_ai_placement.py       # where the AI runs: Guardian, phone or cloud
-python scripts/test_real_heart.py --daily examples/real_heart_daily_pmdata.csv   # the AI with real heart rates
-python scripts/final_table.py                # Phase 6: the final table and the answer
-
-python -m pytest                             # run the tests
-python -m pytest --cov=latticeheart          # tests with a coverage report
-```
-
-## Scenario F: the shield with real radio physics
-
-Scenarios D and E use a guessed "effectiveness". Scenario F replaces it with a simple physical model (`latticeheart/devices/radio.py`): the implant's packet and the Guardian's jamming both travel to the spy, weakened by distance (log-distance path loss at 2.4 GHz), the chest (body loss) and fading (shadowing per exchange + Rayleigh per packet). The spy records a packet only if its signal-to-interference-plus-noise ratio (SINR) is at least 10 dB. The spy always stands in its best spot (the side of the implant away from the Guardian) with a 10 dB directional antenna. A **MIMO** spy, with several antennas, can cancel part of the jamming (Tippenhauer et al., 2013); we give it 25 dB.
-
-**All numbers are assumptions, not measurements.** Body loss is the most uncertain one, so it gets its own table.
-
-```
-$ python scripts/run_scenarios.py      (Scenario F part)
-SCENARIO F - SHIELD WITH A PHYSICAL RADIO MODEL
-========================================================================
-  300 simulated patients per cell, 10 nights each.
-  Assumptions: implant 0 dBm, body loss 25 dB, Guardian worn 0.3 m from the implant,
-  spy in its best spot (far side) with a 10 dB antenna, needs SINR >= 10 dB, fading: shadowing 4 dB + Rayleigh.
-
-  1) Without any shield, can the spy hear the implant?
-    distance | average SNR | packets recorded
-         1 m |     50.0 dB |           99.99%
-         3 m |     38.1 dB |           99.76%
-        10 m |     25.0 dB |           95.63%
-        30 m |     13.1 dB |           57.29%
-
-  2) Shield on, spy with ordinary receiver:
-        jam | distance | avg SINR | packets rec. | pairings broken | nights read
-    -10 dBm |      1 m | -12.2 dB |        1.39% |            0.3% |        0.0%
-    -10 dBm |      3 m | -14.0 dB |        0.94% |            0.0% |        0.0%
-    -10 dBm |     10 m | -14.7 dB |        0.83% |            0.0% |        0.0%
-    -10 dBm |     30 m | -14.9 dB |        0.59% |            0.0% |        0.0%
-      0 dBm |      1 m | -22.2 dB |         0.1% |            0.0% |        0.0%
-      0 dBm |      3 m | -24.0 dB |        0.07% |            0.0% |        0.0%
-      0 dBm |     10 m | -24.7 dB |        0.04% |            0.0% |        0.0%
-      0 dBm |     30 m | -24.9 dB |        0.04% |            0.0% |        0.0%
-     10 dBm |      1 m | -32.2 dB |        0.01% |            0.0% |        0.0%
-     10 dBm |      3 m | -34.0 dB |        0.01% |            0.0% |        0.0%
-     10 dBm |     10 m | -34.7 dB |        0.01% |            0.0% |        0.0%
-     10 dBm |     30 m | -34.9 dB |        0.01% |            0.0% |        0.0%
-
-  2) Shield on, spy with MIMO receiver, cancels 25 dB:
-        jam | distance | avg SINR | packets rec. | pairings broken | nights read
-    -10 dBm |      1 m |  12.8 dB |       62.05% |           46.0% |       19.3%
-    -10 dBm |      3 m |  11.0 dB |       54.57% |           30.7% |       11.1%
-    -10 dBm |     10 m |  10.2 dB |       49.96% |           28.0% |        8.9%
-    -10 dBm |     30 m |   8.3 dB |       33.31% |           14.0% |        2.5%
-      0 dBm |      1 m |   2.8 dB |       22.45% |            8.7% |        0.5%
-      0 dBm |      3 m |   1.0 dB |       17.21% |            5.3% |        0.3%
-      0 dBm |     10 m |   0.3 dB |       15.12% |            5.3% |        0.2%
-      0 dBm |     30 m |  -0.1 dB |       10.59% |            2.0% |        0.0%
-     10 dBm |      1 m |  -7.2 dB |        4.18% |            0.3% |        0.0%
-     10 dBm |      3 m |  -9.0 dB |        2.85% |            0.3% |        0.0%
-     10 dBm |     10 m |  -9.7 dB |         2.4% |            0.3% |        0.0%
-     10 dBm |     30 m |  -9.9 dB |        1.75% |            0.0% |        0.0%
-
-  3) How much of its own noise must the Guardian cancel to still hear the implant?
-    jam -10 dBm -> 51.9 dB of self-interference cancellation
-    jam   0 dBm -> 61.9 dB of self-interference cancellation
-    jam  10 dBm -> 71.9 dB of self-interference cancellation
-
-  4) The most uncertain number: body loss (spy at 3 m, jam 0 dBm)
-    body loss | spy receiver                   | avg SINR | pairings broken | nights read | Guardian must cancel
-        10 dB | ordinary receiver              |  -9.0 dB |            0.0% |        0.0% |              46.9 dB
-        10 dB | MIMO receiver, cancels 25 dB   |  16.0 dB |           59.0% |       34.6% |              46.9 dB
-        25 dB | ordinary receiver              | -24.0 dB |            0.0% |        0.0% |              61.9 dB
-        25 dB | MIMO receiver, cancels 25 dB   |   1.0 dB |            5.0% |        0.3% |              61.9 dB
-        35 dB | ordinary receiver              | -34.0 dB |            0.0% |        0.0% |              71.9 dB
-        35 dB | MIMO receiver, cancels 25 dB   |  -9.0 dB |            0.0% |        0.0% |              71.9 dB
-
-  Reading: distance barely matters, because the implant and the Guardian are
-  close together and the spy is far from both: their signals weaken together.
-  What decides is the margin between the jamming and the implant's signal.
-  An ordinary receiver is drowned out; a MIMO receiver that cancels 25 dB of
-  jamming wins back most of that margin. More jam power closes the gap, but
-  the Guardian then needs 60 to 70 dB of self-interference cancellation to
-  still hear the implant, which nobody has shown on a small BLE wearable.
-```
-
-In plain words:
-
-- **Distance barely matters.** The implant and the Guardian are close together and the spy is far from both, so their signals weaken together. Without a shield, the spy hears the implant from 10 m (and from 30 m about half the time).
-- **What decides is the margin** between the jamming and the implant's signal at the spy. An ordinary receiver is drowned out at every power we tried. A MIMO spy that cancels 25 dB wins back most of the margin: at -10 dBm it breaks 28-46% of pairings.
-- **More jam power closes the gap, but it has a price.** The Guardian must still hear the implant through its own noise: 52 to 72 dB of self-interference cancellation, which has never been shown on a small BLE wearable.
-- **Body loss swings everything.** An implant close to the skin (10 dB) gives the MIMO spy 59% of pairings at 0 dBm; a deep one (35 dB) gives it none, but then the Guardian needs 72 dB of cancellation.
-
-One patient, packet by packet, with a MIMO spy and weak jamming:
-
-```
-$ python scripts/trace_radio_night.py --cancel 25 --jam -10 --days 2
-========================================================================
-STEP 1 - Assumptions (all of them guesses, see devices/radio.py)
-========================================================================
-  implant power 0 dBm, body loss 25 dB
-  Guardian worn 0.3 m from the implant, jamming at -10 dBm
-  spy 3 m away on the far side, 10 dB antenna, cancels 25 dB of jamming, needs SINR >= 10 dB
-
-========================================================================
-STEP 2 - Average levels at the spy (before fading)
-========================================================================
-  implant's packet arrives at    -66.9 dBm
-  Guardian's jamming arrives at  -53.0 dBm
-  SNR with the shield OFF:        38.1 dB  (the spy hears everything)
-  SINR with the shield ON:        11.0 dB  (needs 10)
-  The Guardian must cancel 51.9 dB of its own noise to still hear the implant.
-
-========================================================================
-STEP 3 - Every packet the implant sent, as the spy saw it
-========================================================================
-  [pairing] Pairing Response   SINR   17.3 dB -> RECORDED by spy
-  [pairing] Public Key         SINR   11.0 dB -> RECORDED by spy
-  [pairing] Pairing Confirm    SINR    8.7 dB -> lost (jammed)
-  [pairing] Pairing Random     SINR   15.7 dB -> RECORDED by spy
-  [pairing] DHKey Check        SINR   15.4 dB -> RECORDED by spy
-  [pairing] Key Distribution   SINR   37.8 dB -> RECORDED by spy
-  [night 1] LL_ENC_RSP         SINR   -7.6 dB -> lost (jammed)
-  [night 1] Data               SINR   21.4 dB -> RECORDED by spy
-  [night 2] LL_ENC_RSP         SINR   22.8 dB -> RECORDED by spy
-  [night 2] Data               SINR   11.6 dB -> RECORDED by spy
-  Spy recorded 8 of 10 implant packets.
-
-========================================================================
-STEP 4 - Years later: the quantum attacker
-========================================================================
-  Rebuilt the key from the pairing. Nights read: 1 of 2.
-```
-
-## Scenario G: can a spy follow the frequency hopping?
-
-A BLE connection jumps to another of its 37 data channels at every connection event (every 30 ms here). Both sides compute the next channel with a public rule, the Channel Selection Algorithm (`devices/hopping.py` implements CSA #1 and CSA #2, checked against the sample data in the Bluetooth Core Specification). The rule's inputs are sent **in the clear** in the CONNECT_IND packet that starts the connection.
-
-The recorder needs specific packets: at the clinic pairing, both public keys (3 packets each at 27 bytes) and both Pairing Random values; on each night, LL_ENC_REQ and LL_ENC_RSP (the random halves that turn the LTK into that night's session key) plus at least one telemetry packet. Four spies, all receive-only:
+| **Curious person / ordinary thief** | Picks up a lost or stolen Guardian. Little technical knowledge. | Resell the device, snoop. |
+| **Hacker with equipment** | A radio programmed from a computer to listen to almost any frequency (SDR), tools to open chips, time. | Read data, find flaws, prove they can. |
+| **Someone close to the patient** | Frequent physical access to the Guardian (lives with or cares for the patient). | Watch, harm. |
+| **Criminal group** | Money, teams, mass attacks over the internet. | Demand ransom (locking systems and charging to unlock them, so-called *ransomware*), sell data. |
+| **Government** | A quantum computer (in the first years, only governments are likely to have one, see section 4.5), access to the manufacturing chain. | Spy on specific people, "harvest now, decrypt later". |
+
+## 6.4 What the Guardian does, and when: the timeline
+
+To know where it can be attacked, we first need to know **what it does at each moment**.
+
+### Before anything: setup at the clinic (once)
+
+1. The Guardian leaves the factory with **its own keys** stored in a security chip (*secure element*, the same kind of chip that keeps the keys of bank cards). These keys never leave the chip.
+2. At the clinic, the Guardian is **registered with the hospital**: the hospital stores the Guardian's public signing key (ML-DSA), and the Guardian stores the hospital's public key. That way, each one can check that a message really came from the other.
+3. **Pairing with the implant**, in a controlled room, with the **shield on** and the device very close to the patient. The new LTK never crossed the air unprotected.
+4. The patient's old phone is **unpaired** from the implant, if the implant allows it (we do not know whether it does; see 6.8).
+5. **AI learning period:** in the first 60 days, the AI learns what is normal for that patient (how many connections per day, heart-rate pattern, battery drain rate). After that, what it learned is frozen (see section 5.6).
+
+### A normal exchange (for example, once a night)
+
+| Step | What happens | How long (estimate) |
+|---|---|---|
+| 1. Check | The Guardian checks that its own battery is fine. The AI listens to the radio around it for strange devices transmitting. | A few seconds |
+| 2. Shield on | The Guardian starts making noise around the implant. | Instant |
+| 3. Connection | The Guardian connects to the implant using the stored LTK. The conversation is scrambled (encrypted with AES). | Less than 1 second |
+| 4. Reading | It reads **only** data: battery, heart rate, arrhythmia episodes, current settings. It never sends a programming command. | A few seconds |
+| 5. Shield off | It disconnects from the implant and stops the noise. | Instant |
+| 6. AI analyzes | It compares the new data with the patient's pattern (battery dropping fast? setting changed with no appointment?). | Seconds |
+| 7. Sending | It packs the data, seals the packet with ML-KEM (only the hospital opens it), signs it with ML-DSA (proves it came from this Guardian) and sends it through the phone or Wi-Fi to the hospital. The phone only carries the sealed packet and cannot read it. | Seconds |
+| 8. Confirmation | The hospital replies with a signed "received". Only then does the Guardian delete its local copy. | Seconds |
+
+### All the time, in the background
+
+- **Radio AI watchman:** listens from time to time (to save battery) for any unknown device trying to talk to the implant. If it finds one, it **warns the patient and the hospital** and **turns the shield on by itself** for a short time (decision of December 22, 2026; see section 5.6). The AI runs on the Guardian itself (decision of December 23, 2026; see section 5.7). At the clinic, in "clinic mode", it only warns.
+
+### From time to time
+
+- **Guardian update:** a new version of the program arrives. The Guardian only installs it if the maker's digital signature (ML-DSA) is valid and the version is **newer** than the current one. It never installs during an exchange.
+- **Guardian battery low:** it warns the patient days in advance.
+
+### When something goes wrong
+
+- **Guardian lost or stolen:** the patient reports it; the hospital **revokes the keys** of that Guardian; a new Guardian is paired at the clinic.
+- **Guardian broken or out of battery:** the implant keeps working normally. Monitoring stops until the Guardian is back.
+
+## 6.5 The attack surfaces
+
+For each surface: **what the attack is**, **what damage it does** and **which defenses** we use. Damage uses three levels:
+
+- 🔴 **High:** may affect the patient's health or expose many people's data.
+- 🟠 **Medium:** leaks one patient's data or stops monitoring.
+- 🟢 **Low:** a nuisance, but leaks nothing and does not affect health.
+
+### 6.5.1 Theft or loss of the Guardian
+
+**The attack:** someone takes the Guardian and tries to extract the keys from it, by opening the device, attaching wires to the test pins the chip uses at the factory (the "debug port") or measuring the chip's power consumption while it computes (a "side-channel" attack).
+
+**The damage:** 🟠 to 🔴
+- If they get the **LTK**: they read everything the implant sends from then on and decrypt old recordings of that implant, **without a quantum computer**. They can also connect to the implant as if they were the Guardian.
+- If they get the **Guardian's keys with the hospital** (the Guardian's "identity"): they can send fake data to the hospital in the patient's name. *These keys live in the Guardian, so protecting them is the Guardian's job (secure element). The hospital's job is to revoke the identity of a stolen Guardian and distrust data that makes no sense. The keys of the hospital's own server are the hospital's responsibility and are out of scope (see 6.5.4).*
+- They read any stored health data.
+
+**The defenses:**
+- **Keys in the secure element:** the keys with the hospital never leave the security chip, not even to the main processor. This kind of chip is built to resist people trying to open it.
+- **An honest problem with the LTK:** the Bluetooth chip needs the LTK to scramble the conversation. So, during the connection, the LTK must be in the Bluetooth chip. The defense is: the LTK is stored encrypted in the secure element and only handed to the Bluetooth chip at exchange time, then erased. This **makes it harder**, but an attacker with a lab may still succeed.
+- **Debug ports locked** at the factory.
+- **Health data encrypted** inside the Guardian and deleted once the hospital confirms receipt.
+- **Remote revocation:** the patient reports it and the hospital revokes the stolen Guardian's keys.
+- **New pairing** of the implant with a new Guardian, at the clinic. *It depends on the implant being able to "forget" the old Guardian, which we do not know (6.8).*
+
+**How to reduce the LTK risk even further** *(added on December 20, 2026)*
+
+The key cannot be taken out of the Guardian, because it needs it to talk to the implant. But we can make sure that **stealing the device does not mean stealing the key**, and that a stolen key **is worth little and for a short time**:
+
+1. **It only works on the patient's body.** The Guardian has a skin-contact sensor (like the Apple Watch, which locks when taken off the wrist). If it is taken off the body, it **locks the key** and only unlocks with a PIN or at the clinic. A more advanced version: the Guardian measures the heart rate through the skin and compares it with the rhythm the implant reports. If they do not match, it is not on the right patient.
+2. **It erases everything if opened.** Sensors inside the case detect opening, light, sudden changes in temperature or voltage and **erase the keys at once**. It is the same trick as bank card machines.
+3. **Change the key at every appointment.** The patient already goes to the clinic every 6 to 12 months. At each appointment, the Guardian is paired again (with the shield) and gets a new LTK. So a stolen key is worth **at most until the next appointment**.
+4. **The past is already protected by the shield.** To use a stolen LTK against the past, the attacker would need to have **recorded** the old exchanges. Since every exchange happens with the shield on, old recordings are almost only noise. So a stolen LTK mainly threatens the **future**, until revocation and the new pairing.
+5. **Keep little data.** The Guardian deletes health data once the hospital confirms receipt. Whoever steals the device finds almost nothing stored.
+6. **A chip that hides the key even from its own program.** Some newer Bluetooth chips have a key area that feeds the key straight to the AES circuit, without the program being able to read it. *Whether this works for the Bluetooth LTK needs to be checked; it remains a research question.*
+
+With this, the attack goes from "steal the device and read the key" to "steal the device **while it is on the patient's body**, open it without tripping the sensors and use the key before the next appointment or the revocation". It remains possible for a well-equipped lab, but it becomes much more expensive and much less rewarding.
+
+### 6.5.2 Firmware (the Guardian's program)
+
+**The attack:**
+- Installing a fake program on the Guardian (over the air, through the USB cable or by opening the device).
+- Installing an **old, official** version that had a known flaw (a *rollback* attack).
+- Exploiting a bug in the program (for example, in the part of the program that runs Bluetooth, as happened with the SweynTooth flaws in 2020).
+
+**The damage:** 🔴 A Guardian with a fake program can do everything its hardware can: read the implant, send fake data to the hospital, use the shield against the patient (6.5.5) and **try to send commands to the implant**.
+
+**A very important point:** the rule "the Guardian only reads, never programs" is a rule **of the Guardian's program**. The implant does not know the Guardian promised to be read-only. If the program is replaced, that promise is gone. What limits the damage, in that case, is **what the implant itself allows** for this kind of pairing. Today, patient apps (such as Medtronic's phone app) seem to have read-only permission, and programming requires the clinic programmer. If so, even a hacked Guardian cannot reprogram the implant. *This is a hypothesis: manufacturers do not publish the permissions.*
+
+**The defenses:**
+- **Secure boot:** at power-on, the chip checks the program's signature before running it. A program without a valid signature does not run.
+- **Updates signed with ML-DSA:** the signature is post-quantum, so not even a quantum computer can forge an update.
+- **Anti-rollback counter:** the chip stores the number of the newest version ever installed and refuses older versions.
+- **Splitting the functions into different parts:** the part that talks to the implant, the part that talks to the internet and the secure element are on separate processors. If the internet part is breached, it cannot directly touch the implant radio.
+- **Reduced Bluetooth program:** the Guardian needs only a few Bluetooth functions. Less code, fewer flaws.
+
+### 6.5.3 Bluetooth with the implant
+
+**The attack:**
+- **Recording the pairing** to break it with a quantum computer later ("harvest now, decrypt later"). This is the problem that started the whole project.
+- **Pretending to be the implant** to the Guardian, sending fake data (for example, saying all is well when it is not).
+- **Replaying old recorded messages** (*replay*).
+- **Talking to the implant all the time** to drain its battery (a battery-exhaustion attack, shown by Halperin and colleagues in 2008).
+
+**The damage:** 🟠 to 🔴
+
+**The defenses:**
+- **Shield on for every pairing and every exchange.**
+- **Pairing only at the clinic**, in a controlled place and up close.
+- **Using Bluetooth's "Secure Connections" mode**, which protects against impersonation (the old mode, called *Legacy*, can already be broken today, even without a quantum computer).
+- **The connection encrypted with the LTK** already stops an impostor without the key from talking to the Guardian, and Bluetooth numbers its packets, which hinders anyone trying to replay old messages.
+- **Frequency limit:** the Guardian has a limit on how many times per day it may connect to the implant. That way, not even a faulty Guardian becomes a "battery thief".
+- **AI (the part that watches the implant):** if the implant's data does not match the patient's pattern, the Guardian warns the hospital.
+
+### 6.5.4 The path to the hospital (phone, Wi-Fi, server)
+
+**The attack:**
+- Malware on the patient's phone, trying to read or alter the packet on the way.
+- A fake server pretending to be the hospital.
+- Taking down the internet or the phone so the data does not arrive.
+- Breaking into the hospital's server.
+
+**The damage:** 🟢 to 🔴. Along the path, the attacker can only **delay** the data. The hospital's server, if breached, exposes the data of **all patients** at once (🔴).
+
+**The defenses:**
+- **Packet sealed end to end with ML-KEM:** the packet is sealed on the Guardian and only opens at the hospital. The phone is just a "mail carrier" that cannot open the letter.
+- **Digital signature (ML-DSA) in both directions:** the Guardian only accepts replies signed by the real hospital (the hospital's public key was stored at the clinic). The hospital only accepts packets signed by the registered Guardian.
+- **Number and timestamp on each packet**, so nobody can resend an old packet as if it were new.
+- **Local queue:** if the internet goes down, the Guardian stores the data (encrypted) and sends it later. If it goes too long without sending, it warns the patient.
+- **The hospital's server is out of scope** of this study, but must be named as a risk: the Guardian protects the path, not the destination.
+
+### 6.5.5 The shield used against the patient
+
+**The attack:** a hacked (or faulty) Guardian turns on the shield when it should not, or does not turn it off.
+
+**The damage:** 🟠
+- **It blocks the implant's communication** with the clinic programmer and with any monitor. During an appointment or an emergency, the doctor may not be able to talk to the implant right away.
+- **It disrupts other nearby devices** that use the same radio band: Wi-Fi, earbuds, and also **other medical devices** (insulin pumps and glucose sensors with Bluetooth), including other people's.
+- **It drains the Guardian's own battery.**
+- **It does not stop the pacemaker:** pacing the heart does not depend on radio. The implant keeps working.
+
+**The defenses:**
+- **Limit built into hardware, not software:** a simple circuit cuts the shield's transmitter after a few seconds, no matter what the program says. Not even a hacked program can keep the shield on.
+- **Low power:** the shield only needs to cover a few meters around the patient.
+- **"Clinic mode":** at the clinic and the hospital, the automatic shield is off and the AI only warns.
+- **Physical button to turn off the Guardian**, which the patient or a doctor can use in an emergency.
+- **Visible indicator** (a light) whenever the shield is on.
+
+### 6.5.6 Fooling the AI
+
+**The attack:**
+- **Imitating normal:** the attacker makes their device look like the patient's phone or the clinic tablet, so the AI does not find it odd.
+- **Poisoning the learning:** if the AI keeps learning over time, the attacker changes things very slowly, until the AI thinks the odd is normal.
+- **Triggering false alarms on purpose:** making the AI fire all the time, so the shield turns on nonstop (draining battery) or the patient gets tired and ignores the alerts.
+- **Hiding:** a spy who only records silently emits nothing. **No AI can notice.**
+
+**The damage:** 🟢 to 🟠. The AI does not control the implant; it only **warns** and **turns on the shield**. So fooling the AI removes a layer of protection, but gives the attacker control of nothing.
+
+**The defenses:**
+- **The AI never decides anything dangerous on its own.** It can only warn and turn on the shield, and the shield has a time limit built into the circuit that no program can exceed.
+- **Fixed rules alongside the AI:** some things always raise an alert, whatever the AI thinks (for example, an implant setting that changed with no appointment scheduled).
+- **Frozen learning:** the patient's pattern is learned in the first 60 days and then does not change on its own. The only exception is after a clinic visit: the AI relearns only heart rate and pacing, which the doctor may have adjusted (section 5.6). That way, nobody can slowly "teach" the AI that an attack is normal.
+- **Alarm limit:** if there are too many alarms, the Guardian warns the hospital ("something strange is happening") instead of turning the shield on nonstop.
+- **Shield on every exchange, no exceptions:** against the silent spy, the defense is not the AI, it is the shield.
+
+### 6.5.7 Supply chain (manufacturing and delivery)
+
+**The attack:**
+- A chip with a hidden function, coming from a supplier.
+- A code library with a flaw or a back door.
+- A counterfeit Guardian sold as genuine.
+- **Theft of the maker's signing key:** with it, the attacker can sign fake updates for **every** Guardian.
+
+**The damage:** 🔴. It is the hardest attack, but the one that reaches the most people at once.
+
+**The defenses:**
+- **Signing key kept in an electronic vault** (HSM, a device made only to keep keys), preferably requiring **more than one person** to sign an update.
+- **A list of all the program's components** (SBOM, a kind of "ingredient list" for software). In the US this is already required by law for connected medical devices (section 524B of the Food, Drug and Cosmetic Act, in force since 2023).
+- **Each Guardian has its own identity** in the secure element, registered with the hospital. A fake Guardian cannot register.
+- **Staged updates:** first on a few devices, then on all.
+
+### 6.5.8 The Guardian's battery running out
+
+**The attack:** it is not exactly an attack; it may just happen. But an attacker can also **force** the battery to run out (false alarms that turn on the shield, fake connections that wake the radio).
+
+**The damage:** 🟢 to 🟠. **The pacemaker keeps working.** What stops is monitoring and protection. During that time, the implant is as it was before the Guardian existed.
+
+**The defenses:**
+- **Warning days in advance** and a warning to the hospital if the Guardian goes silent.
+- **Energy priority:** with low battery, the Guardian first cuts the AI's continuous watch and keeps only the shielded exchanges.
+- **Alarm limit** (6.5.6) against anyone trying to drain the battery on purpose.
+- **Fail-safe:** without battery, the Guardian simply stops. It never leaves the implant in a different state.
+
+## 6.6 The real limits of the shield
+
+The shield is the most innovative part of the proposal and, at the same time, the most fragile. We need to be honest about five limits.
+
+### 1. The law restricts signal jammers
+
+Radio jammers are banned for ordinary people in Brasil (Anatel) and in the US (FCC). This is a **cryptography and security** study, not a product project: so the legal question is not treated here as a technical limit, but in the final [Disclaimer](#disclaimer). What matters for security is the technical consequence: the shield must have **low power and short duration**, which is already among the defenses of section 6.5.5.
+
+### 2. Bluetooth changes channel all the time
+
+- Bluetooth Low Energy (BLE) hops among **40 channels** (like different radio stations) in the 2.4 GHz band. The original shield (Gollakota and colleagues, MIT, 2011) was designed for the MICS band, which is narrow, not for BLE.
+- **The good news:** the Guardian is the one running the connection, so it **knows** which channel the implant will hop to at each moment. It can make noise only on that channel, at that moment, instead of blocking the whole band. That uses less energy and disturbs the neighbors less. Scenario G (chapter 7) confirmed it: the same protection with 37 times less total power. It also showed that hopping alone protects nothing, because the data needed to follow it travels in the clear at the start of each connection.
+- **The bad news:** to hear the implant while making noise on the same channel, the Guardian needs to "subtract" its own noise from what it receives (like noise-cancelling headphones). That is hard to do in a small, battery-powered device. **It has never been tested with BLE.** According to the simulator's physical model (Scenario F, chapter 7), the Guardian would need to cancel 52 to 72 dB of its own noise, that is, make it 100 thousand to 10 million times weaker inside itself.
+
+### 3. Battery
+
+- Transmitting noise uses energy. Turning the shield on only during the exchange (a few seconds per night) helps a lot.
+- But if the AI turns on the shield every time it notices something odd, the cost grows. That is why the shield has a time limit in hardware (6.5.5).
+- **Exactly how much it uses, only a prototype will tell.**
+
+### 4. Multi-antenna attacks (MIMO)
+
+- Tippenhauer and colleagues (IEEE S&P, 2013) showed that an attacker with **two or more antennas** can separate the implant's signal from the shield's noise, using the direction each one comes from.
+- The shield works best when the Guardian is **very close** to the implant (against the chest), because then the signal and the noise come from practically the same place, which makes this separation harder. But it does not prevent it.
+- **The simulator confirmed (Scenario F, chapter 7):** against an ordinary receiver, the shield let nothing be recorded. Against a multi-antenna spy that cancels part of the noise, the spy broke 5% of pairings with the shield at normal power and 31% with a weak shield.
+- **Conclusion:** the shield **makes recording costlier and harder**; it **is not a wall**.
+
+### 5. The shield only protects what the Guardian sees
+
+- The shield is only on during the exchanges the Guardian itself makes.
+- If the implant talks to **another** device (the clinic programmer, an attacker's device), the shield is not there, unless the AI notices and turns it on.
+
+### A detail that helps the shield
+
+To break ECDH with a quantum computer, the spy needs to record **both public keys** of the pairing: the Guardian's and the implant's. If the shield covers only what the implant transmits, the implant's public key stays hidden, and the Guardian's alone is useless. In other words, **the shield does not need to be perfect in both directions**: it is enough to protect the implant's side well. *This was our own analysis, and the simulator confirmed it in Scenario D (chapter 7): the shield blocks only what the implant transmits, and it still protects the pairing.*
+
+## 6.7 Summary: the threat map
+
+| Surface | Main attack | Damage | Main defense | Any risk left? |
+|---|---|---|---|---|
+| Theft / loss | Extracting the LTK from the device | 🟠 to 🔴 | Secure element, locked ports, remote revocation, new pairing | Yes: a well-equipped lab can still get the LTK |
+| Firmware | Fake program or old version | 🔴 | Secure boot, digital signature, refusing old versions, separate parts | Little, if the signing key is safe |
+| BLE with the implant | Recording the pairing; draining the battery | 🟠 to 🔴 | Shield, pairing at the clinic, Secure Connections, connection limit | Yes: the ECDH math stays weak |
+| Path to the hospital | Reading or altering the packet; fake server | 🟢 (path) / 🔴 (server) | Packet sealed with ML-KEM, digital signature both ways | Yes: a breach of the hospital server (out of scope) |
+| Shield against the patient | Blocking the clinic and other devices | 🟠 | Time limit in hardware, low power, clinic mode, physical button | Little |
+| Fooling the AI | Imitating normal, poisoning, false alarms | 🟢 to 🟠 | AI only warns; fixed rules; frozen learning | Yes: the silent spy is invisible |
+| Supply chain | Stealing the signing key; fake chip | 🔴 | Key vault (HSM), signing by more than one person, component list, per-device identity | Yes: it is the hardest attack to prevent completely |
+| Guardian battery | Running out (by itself or forced) | 🟢 to 🟠 | Warnings, energy priority, alarm limit | Does not affect the pacemaker |
+
+### The Guardian's golden rules
+
+1. **If the Guardian fails, the patient is left as they were before it existed.** The heart never depends on the Guardian.
+2. **Read-only**, guaranteed in the program **and**, if possible, by the implant's own permissions.
+3. **Nothing dangerous lives only in the program:** the shield limit and the connection limit are in hardware.
+4. **Keys never leave the security chip** (with the honest exception of the LTK during the exchange).
+5. **The AI warns, it does not command.**
+6. **Everything the Guardian receives from outside must carry a digital signature** (ML-DSA).
+
+## 6.8 Questions this chapter leaves open
+
+Following the idea of section 4.6, these are well-founded questions that still have no public answer:
+
+1. **Can the implant "forget" a paired device?** If the Guardian is stolen, can it be removed from the implant's list without going to the clinic? Without that, a stolen LTK is valid until the next pairing.
+2. **What permissions does the implant give a "patient" type device?** If read-only, a hacked Guardian cannot reprogram the implant. If not, the risk changes a lot.
+3. **How many devices does the implant accept as paired at the same time?** Does the patient's old phone keep access after the Guardian arrives?
+4. **Does the shield work on BLE with a small device?** Can it hear the implant and make noise on the same channel at the same time, on a wearable's battery?
+5. **Would a regulator (Anatel, FCC) accept a very low-power medical shield?** Is there any precedent?
+
+## Sources for this chapter
+
+- Halperin, D. et al. (2008). *Pacemakers and Implantable Cardiac Defibrillators: Software Radio Attacks and Zero-Power Defenses*. IEEE S&P. (battery-exhaustion attack)
+- Gollakota, S. et al. (2011). *They Can Hear Your Heartbeats: Non-Invasive Security for Implantable Medical Devices*. ACM SIGCOMM. (the original shield)
+- Tippenhauer, N. O.; Malisa, L.; Ranganathan, A.; Capkun, S. (2013). *On Limitations of Friendly Jamming for Confidentiality*. IEEE S&P. https://publications.cispa.saarland/2684
+- Zhang, M.; Raghunathan, A.; Jha, N. K. (2013). *MedMon: Securing Medical Devices Through Wireless Monitoring and Anomaly Detection*. IEEE TBioCAS.
+- Anatel. Resolution No. 760, February 6, 2023 (radiocommunication signal jammers). https://www.normasbrasil.com.br/norma/resolucao-760-2023_442215.html
+- FDA. *Cybersecurity in Medical Devices: Quality System Considerations and Content of Premarket Submissions* (2025) and section 524B of the FD&C Act. https://www.fda.gov/medical-devices/digital-health-center-excellence/cybersecurity-medical-devices-frequently-asked-questions-faqs
+- Medtronic. Security bulletin on SweynTooth (2020).
+
+# 7. Simulator results
+
+## 7.1 Short answer
+
+The question from chapter 2 was: **can people who already have an implant be protected by an external device, or does the wireless hop between the implant and the Guardian make that impossible?**
+
+The simulator's answer is: **yes, largely, but not completely.**
+
+- **Guardian → hospital: protected.** No packet sealed with ML-KEM-768 was opened by the attacker, in any scenario.
+- **Implant → Guardian: still ECDH.** The Guardian alone changes nothing on this hop. Only the radio shield can stop a recorder from capturing what Shor's algorithm needs, and the result depends heavily on where the spy is, what kind of receiver they have and how deep the implant is (section 7.5).
+- **Active attacks are not prevented, only reported.** The Guardian is read-only and does not change the implant's rules. The AI and the rules detect most known attacks.
+- **Nothing detects a silent recorder.**
+
+## 7.2 How the tests were done
+
+The simulator was written in Python and lives in the LatticeHeart repository. It has four parts:
+
+1. **Protocol and cryptography:** the three phases of BLE Secure Connections pairing (ECDH P-256), with the real order, size and state (clear or encrypted) of each message. On the hospital side, ML-KEM-768 (FIPS 203).
+2. **Devices as objects:** implant, Guardian (read-only, keeps the implant's key), phone (only carries sealed packets) and hospital.
+3. **Simulated quantum attacker:** since no quantum computer able to run Shor exists yet, an "oracle" plays that role: it returns the private key for any ECDH public key the attacker has recorded. The oracle **never** works against ML-KEM. The attacker only uses what its antenna recorded.
+4. **Synthetic patient:** battery, average, minimum and maximum heart rate, pacing percentage, lead impedance and arrhythmia episodes. The values are invented and come from no real patient or manufacturer.
+
+All results below can be reproduced with the repository's scripts (section 7.9). The code has 145 automated tests, which run about 99% of its lines.
+
+## 7.3 Scenario A: how it is today
+
+The reader (phone app) pairs directly with the implant and reads one night of telemetry.
+
+| Measure | Result |
+|---|---|
+| Bytes on the air (pairing + one night) | 324 |
+| Bytes in the clear | 246 (76%) |
+| ECDH public keys in the clear | 2, 64 bytes each |
+| Did the future attacker rebuild the key? | Yes |
+| What they read | Exactly what the implant sent |
+
+One night's reading takes only 18 bytes (12 of header and 6 per arrhythmia episode). It is little, but it reveals the patient's battery, heart rhythm and arrhythmias.
+
+## 7.4 Scenarios B and C: the Guardian without a shield, and years under the same key
+
+**Scenario B.** With the Guardian in the middle, the hop to the hospital now uses ML-KEM. Each 12-byte reading becomes a 1,128-byte sealed packet (1,088 for ML-KEM, 12 for the *nonce*, a number used only once, and 16 for the seal that shows whether anyone tampered with the packet). The attacker recorded every packet from the phone and opened **0**. But the implant → Guardian hop stays the same as in Scenario A: without a shield, the attacker reads **every** night.
+
+**Scenario C.** The implant pairs once and uses the same Long Term Key (LTK) for years.
+
+| After | Nights exposed | Pairings the attacker must break |
+|---|---|---|
+| 1 year | 365 | 1 |
+| 5 years | 1,825 | 1 |
+| 10 years | 3,650 | 1 |
+
+Breaking **one** pairing opens **every** night recorded under it. That is why pairing is the most important moment to protect.
+
+## 7.5 Scenarios D, E, F and G: the radio shield
+
+**Scenario D.** The Guardian turns on the shield in every exchange it starts, including the pairing done at the clinic. For each shield strength, 1,000 patients were simulated, each with a pairing and 10 nights. "Effectiveness" is the chance that an implant packet reaches the spy too damaged to be recorded. It is an **assumption** that sums up distance, antennas and power.
+
+| Shield effectiveness | Pairings broken | Nights read |
+|---|---|---|
+| 0% (no shield) | 100% | 100% |
+| 50% | 24.4% | 5.9% |
+| 75% | 6.4% | 0.4% |
+| 90% | 1.0% | 0.0% |
+| 99% | 0.0% | 0.0% |
+
+Why it works: to rebuild the key, the attacker needs the **implant's** public key. If it is not recorded, not even Shor helps. This confirms the idea from chapter 6 that the shield only needs to hide the implant's side.
+
+**Scenario E.** Scenario D draws each packet separately, like one coin per packet. That is optimistic, because a real spy's luck does not change packet by packet. Scenario E keeps the same average packet loss and changes only **how the loss is grouped**:
+
+- **independent:** each packet is a separate coin (the Scenario D model);
+- **per exchange:** luck is drawn once per night, and the spy gets the whole exchange or nothing;
+- **fixed position:** luck is drawn once and for all. It is the neighbor with a good antenna, who always succeeds or never does.
+
+| Shield | Spy | Pairings broken | Nights read |
+|---|---|---|---|
+| 50% | independent | 27.6% | 6.7% |
+| 50% | per exchange | 47.0% | 24.0% |
+| 50% | fixed position | 50.5% | 50.5% |
+| 90% | independent | 1.2% | 0.0% |
+| 90% | per exchange | 9.0% | 0.8% |
+| 90% | fixed position | 9.2% | 9.2% |
+| 99% | independent | 0.0% | 0.0% |
+| 99% | per exchange | 0.2% | 0.0% |
+| 99% | fixed position | 0.7% | 0.7% |
+
+**This is the study's most important result about the shield.** Against a well-placed spy, a 90% shield does not protect everyone a little. It protects 9 out of 10 patients completely and leaves the tenth **fully exposed, every night**. For this spy, the share of pairings broken is simply 100% minus the shield's effectiveness. In other words, effectiveness becomes the share of patients protected, and the shield must get close to 100% to be worth it against a targeted attack. The real situation lies somewhere among the three rows, and nobody knows where yet.
+
+**Scenario F: the shield with radio physics.** Scenarios D and E use a guessed "effectiveness". Scenario F replaces that number with a simple physical model. The implant's packet and the Guardian's noise travel to the spy and weaken with distance, with the body (the signal leaves from inside the chest) and with fading (slow variations from one night to the next and fast ones on every packet). The spy only records a packet if the implant's signal is at least 10 dB above the noise arriving with it. The **dB** (decibel) compares strengths: every 10 dB more means 10 times stronger, so 10 dB is 10 times, 20 dB is 100 times and 30 dB is 1,000 times. The shield's power appears in **dBm**: 0 dBm is 1 milliwatt, the power of ordinary Bluetooth, 10 dBm is 10 times that and −10 dBm is 10 times less. The spy is always in the best place for them, on the side opposite the Guardian, with a 10 dB directional antenna. We tested two spies: an ordinary receiver and a **MIMO** receiver, with several antennas, able to cancel 25 dB of the noise (Tippenhauer and colleagues, 2013). There were 300 patients per case, each with a pairing and 10 nights. **All numbers in the model are textbook assumptions, not measurements.**
+
+Without a shield, the spy hears the implant at 10 m (96% of packets) and, at 30 m, about half the packets. With the shield on:
+
+| Shield power | Spy | Distance | Pairings broken | Nights read |
+|---|---|---|---|---|
+| −10 dBm | ordinary | 1 to 30 m | 0 to 0.3% | 0% |
+| 0 dBm | ordinary | 1 to 30 m | 0% | 0% |
+| −10 dBm | MIMO | 1 m | 46.0% | 19.3% |
+| −10 dBm | MIMO | 3 m | 30.7% | 11.1% |
+| −10 dBm | MIMO | 30 m | 14.0% | 2.5% |
+| 0 dBm | MIMO | 3 m | 5.3% | 0.3% |
+| 10 dBm | MIMO | 3 m | 0.3% | 0% |
+
+What weighs most is body loss, the most uncertain number in the model (spy at 3 m, shield at 0 dBm):
+
+| Body loss | MIMO spy: pairings broken | Nights read | Cancellation the Guardian needs |
+|---|---|---|---|
+| 10 dB (shallow implant) | 59.0% | 34.6% | 47 dB |
+| 25 dB (default) | 5.0% | 0.3% | 62 dB |
+| 35 dB (deep implant) | 0% | 0% | 72 dB |
+
+What Scenario F teaches:
+
+- **Distance barely matters.** The implant and the Guardian are close to each other and far from the spy, so both signals weaken together. Being farther away does not help the spy separate one from the other.
+- **What decides is the margin** between the shield's noise and the implant's signal. An ordinary receiver drowns at every power tested. A MIMO spy recovers a good part of that margin.
+- **More power closes the gap, but at a price.** The Guardian has to keep hearing the implant while making noise. For that, it must cancel 52 to 72 dB of its own noise, and that has never been shown on a small BLE device.
+- **The result depends on the patient.** With an implant close to the skin, the MIMO spy breaks more than half the pairings. With a deep implant, the shield works well, but the Guardian needs even more cancellation.
+
+In short: the physical model does not say the shield works or fails. It shows **what it depends on**: the shield's power, the spy's kind of receiver, the implant's depth and whether the Guardian can listen while jamming. These are exactly the things a bench test would need to measure. That test was left out of the scope of this study (section 9.4).
+
+### Scenario G: can the spy follow the channel hops?
+
+Bluetooth Low Energy does not stay on one frequency. It has 37 data **channels** (like neighboring radio stations, each 2 MHz wide) and **hops** to another channel every few milliseconds. Both sides compute the next channel with a public rule, the "channel selection algorithm". The simulator now uses both official versions of this rule, checked against the examples that come in the Bluetooth specification itself.
+
+The weak spot is that **the rule's data travels in the clear**. At the start of every connection, a packet called CONNECT_IND states, with no protection, everything needed to compute the hops. Whoever hears this packet follows the whole conversation.
+
+For the "harvest now, decrypt later" attack, the recorder needs specific packets: at the clinic pairing, both public keys and both random numbers; on each night, the two packets at the start that turn the LTK into that night's key, plus at least one data packet. We tested four spies, all only listening:
 
 | Spy | What it does |
 |---|---|
-| 1 cheap sniffer | listens on one advertising channel, catches CONNECT_IND 1 time in 3; otherwise parks on a data channel and works out the jumps after 3 sightings |
-| 3 cheap sniffers | one per advertising channel: always catches CONNECT_IND and follows |
-| radio parked on 1 channel | never follows (the naive case) |
-| wideband radio | records all 80 MHz at once |
+| 1 cheap radio | listens on one of the 3 channels where the connection starts and catches the start 1 time in 3. If it misses, it stays on one channel, sees the conversation pass a few times, works out the hops and starts following |
+| 3 cheap radios | one on each start channel: always catches the start and follows everything |
+| parked radio | stays on a single channel and never follows |
+| wideband radio | records the whole band at once; hopping does not matter |
 
-```
-$ python scripts/run_scenarios.py      # Scenario G part
-========================================================================
-SCENARIO G - FREQUENCY HOPPING
-========================================================================
-  1000 simulated patients per row, a clinic pairing + 10 nights each,
-  Channel Selection Algorithm #2, new random hop parameters for every connection.
-  Shield: the Guardian jams only the current channel; spy with a 25 dB MIMO receiver, jam 0 dBm, 3 m.
+Results (1,000 patients per row, one pairing and 10 nights each, all 37 channels in use):
 
-    shield | channels | spy                          | pairings broken | nights recorded | readable later
-       off |       37 | 1 cheap sniffer              |           34.8% |           33.0% |          11.2%
-       off |       37 | 3 cheap sniffers             |          100.0% |          100.0% |         100.0%
-       off |       37 | radio parked on 1 channel    |            0.0% |            0.5% |           0.0%
-       off |       37 | wideband radio (all 80 MHz)  |          100.0% |          100.0% |         100.0%
-       off |       10 | 1 cheap sniffer              |           31.2% |           36.1% |          11.0%
-       off |       10 | 3 cheap sniffers             |          100.0% |          100.0% |         100.0%
-       off |       10 | radio parked on 1 channel    |            0.0% |            4.4% |           0.0%
-       off |       10 | wideband radio (all 80 MHz)  |          100.0% |          100.0% |         100.0%
-        on |       37 | 1 cheap sniffer              |            0.5% |            4.5% |           0.0%
-        on |       37 | 3 cheap sniffers             |            0.9% |           13.2% |           0.1%
-        on |       37 | radio parked on 1 channel    |            0.0% |            0.0% |           0.0%
-        on |       37 | wideband radio (all 80 MHz)  |            1.5% |           12.9% |           0.2%
-        on |       10 | 1 cheap sniffer              |            0.6% |            4.6% |           0.0%
-        on |       10 | 3 cheap sniffers             |            1.5% |           13.4% |           0.2%
-        on |       10 | radio parked on 1 channel    |            0.0% |            0.3% |           0.0%
-        on |       10 | wideband radio (all 80 MHz)  |            1.1% |           13.4% |           0.1%
+| Shield | Spy | Pairings broken | Nights recorded | Nights readable later |
+|---|---|---|---|---|
+| off | 1 cheap radio | 34.8% | 33.0% | 11.2% |
+| off | 3 cheap radios | 100% | 100% | 100% |
+| off | parked radio | 0% | 0.5% | 0% |
+| off | wideband radio | 100% | 100% | 100% |
+| on | 1 cheap radio | 0.5% | 4.5% | 0% |
+| on | 3 cheap radios | 0.9% | 13.2% | 0.1% |
+| on | parked radio | 0% | 0% | 0% |
+| on | wideband radio | 1.5% | 12.9% | 0.2% |
 
-  A single sniffer that missed the start needs 2.9 s (median; 90% within 6.0 s) to start following.
-  Jamming only the current channel instead of all 37: 15.7 dB less total noise power (37x).
-  Jamming only the current channel instead of all 10: 10.0 dB less total noise power (10x).
+*With the shield on, the spy is the toughest one from Scenario F: a MIMO receiver that cancels 25 dB of the noise, shield at 0 dBm, spy at 3 m. With only 10 channels in use (when Wi-Fi occupies part of the band), the numbers barely change.*
 
-  Reading: hopping is not a defense. Its parameters travel in the clear at
-  the start of every connection, so three cheap sniffers, or one wideband
-  radio, record everything. A single sniffer gets about 1 connection in 3:
-  when it misses the start it also misses the keys and the session nonces,
-  which come in the first packets. What hopping DOES give the Guardian is
-  aim: it knows every next channel, so its shield only has to cover 2 MHz at
-  a time, with the same protection as jamming the whole band.
-```
+What Scenario G teaches:
 
-**What this shows:**
+- **Channel hopping does not protect.** Three cheap radios, or one wideband radio, record everything when the shield is off. Even a single cheap radio catches about a third.
+- **What matters is the start of the connection.** Each night's keys and numbers come in the first packets. A lone radio that missed the start needs about 3 seconds to work out the hops, and by then the important packets have passed.
+- **Hopping helps the Guardian aim.** Since the Guardian starts the connection, it chose the hops and knows the next channel. So the shield only needs to make noise on 2 MHz at a time, not on the whole band. That gives the same protection with 37 times less total power (15.7 dB less), which uses less battery and disturbs Wi-Fi and the neighbors less.
+- **With the shield, the MIMO spy broke 1% to 1.5% of pairings,** against about 5% in Scenario F. The difference is that here the public key takes 3 small packets, and the spy needs all of them. If Bluetooth uses long packets, the key fits in a single packet, and the number goes back to near Scenario F.
 
-- **Hopping is not a defense.** Three cheap sniffers, or one wideband radio, record 100% without a shield. Even a single sniffer gets about a third of pairings and nights.
-- **The start of a connection is what matters.** The keys and session nonces come in the first packets, and a lone sniffer that missed CONNECT_IND needs about 3 seconds to start following. By then the important packets are gone.
-- **Hopping gives the Guardian aim.** The Guardian is the central side: it chose the hop parameters and knows every next channel, so its shield covers only the current 2 MHz. That is 15.7 dB (37 times) less total noise power than jamming the whole band, for the same protection.
-- With the shield on, the MIMO spy breaks 1-1.5% of pairings here, compared with about 5% in Scenario F. The difference is that the public key now takes 3 packets, and the spy needs all of them. With Data Length Extension (long packets) the key fits in one packet and the number goes back towards Scenario F.
+## 7.6 The active attacks
 
-One connection, event by event:
+Six attacks were simulated against the same patient. Since we do not know the real implant's permission rules, they became two parameters: **open pairing** (any device can pair, the worst case) and **closed pairing** (only the clinic pairs).
 
-```
-$ python scripts/trace_hopping.py --spy one_dongle --spy three_dongles
-STEP 1 - the Guardian opens the connection (CONNECT_IND, in the clear, on advertising channel 39)
-         Access Address 0xF06D3FEF, hop increment 12, interval 30 ms, 37 channels in use, CSA #2
-         Anyone who hears this packet can compute every next channel.
+| Attack | What the attacker does | Does it work? (open / closed) |
+|---|---|---|
+| Silent recorder | Only records the air | always (it only listens) |
+| Fake pairing | Pairs with the implant using "Just Works" | 100% / 0% |
+| Battery drain | Opens thousands of connections (2,238 in the example, 1.1% of battery in one day) | 100% / 100% |
+| Malicious command | Fake pairing, then changes the minimum rate (50 → 100 bpm in the example) | 100% / 0% |
+| Replay | Resends an old clinic command | 0% / 0% (the integrity check refuses it) |
+| Stealthy drain | Few connections per day (12 to 19), below the rules' limit of 20 | 100% / 100% |
 
-STEP 2 - channel of each connection event (nightly read)
-          0 22 25 13  8 35 22 19  1 12  9
+The central point: **whether an attack works depends only on the implant, never on the Guardian.** The Guardian is read-only and cannot close the implant's pairing.
 
-STEP 3 - what each spy records (* = the recorder needs this packet, D = health data)
+## 7.7 Detection: rules against AI
 
-  1 cheap sniffer: missed CONNECT_IND, the connection ended before it could work out the jumps
-    event  2 ch 25 | spy on   3 | * Guardian LL_ENC_REQ         -> missed
-    event  2 ch 25 | spy on   3 | * Implant  LL_ENC_RSP         -> missed
-    event  3 ch 13 | spy on   3 |   Implant  LL_START_ENC_REQ   -> missed
-    event  4 ch  8 | spy on   3 |   Guardian LL_START_ENC_RSP   -> missed
-    event  5 ch 35 | spy on   3 |   Guardian Read request       -> missed
-    event  5 ch 35 | spy on   3 | D Implant  Telemetry 1/6      -> missed
-    event  6 ch 22 | spy on   3 | D Implant  Telemetry 2/6      -> missed
-    event  7 ch 19 | spy on   3 | D Implant  Telemetry 3/6      -> missed
-    event  8 ch  1 | spy on   3 | D Implant  Telemetry 4/6      -> missed
-    event  9 ch 12 | spy on   3 | D Implant  Telemetry 5/6      -> missed
-    event 10 ch  9 | spy on   3 | D Implant  Telemetry 6/6      -> missed
-    => not enough (needed packets missed: 2, jammed: 0, health data packets recorded: 0/6)
+The dataset has 50 synthetic patients and 365 days each (18,250 days), with labeled attacks. Three detectors were compared on the same 7,625 test days (patients 26 to 50, days 61 to 365):
 
-  3 cheap sniffers: caught CONNECT_IND, follows from event 0
-    event  2 ch 25 | spy on all | * Guardian LL_ENC_REQ         -> recorded
-    event  2 ch 25 | spy on all | * Implant  LL_ENC_RSP         -> recorded
-    event  3 ch 13 | spy on all |   Implant  LL_START_ENC_REQ   -> recorded
-    event  4 ch  8 | spy on all |   Guardian LL_START_ENC_RSP   -> recorded
-    event  5 ch 35 | spy on all |   Guardian Read request       -> recorded
-    event  5 ch 35 | spy on all | D Implant  Telemetry 1/6      -> recorded
-    event  6 ch 22 | spy on all | D Implant  Telemetry 2/6      -> recorded
-    event  7 ch 19 | spy on all | D Implant  Telemetry 3/6      -> recorded
-    event  8 ch  1 | spy on all | D Implant  Telemetry 4/6      -> recorded
-    event  9 ch 12 | spy on all | D Implant  Telemetry 5/6      -> recorded
-    event 10 ch  9 | spy on all | D Implant  Telemetry 6/6      -> recorded
-    => GOT EVERYTHING IT NEEDS (needed packets missed: 0, jammed: 0, health data packets recorded: 6/6)
+- **Rules (MedMon style):** six fixed rules, such as "pairing from an unknown device" and "20 or more connections in a day". No learning.
+- **Per-patient AI:** learns each person's normal in the first 60 days and compares each day with it, measuring how many times the usual variation each number is from the typical value. It is explained in detail in section 5.6. It relearns heart rate and pacing during the 14 days after a clinic visit.
+- **Global AI (Isolation Forest, a kind of AI that separates what is unusual from what is common):** a single model, trained on the normal days of another 25 patients.
 
-STEP 4 - the shield is off (try --shield)
-         The Guardian chose the hop parameters, so it only jams the current 2 MHz channel: 15.7 dB less total power than jamming all 37 channels.
-```
+Share of attack days with an alarm:
 
-## Project structure
+| Attack | Rules | Per-patient AI | Global AI |
+|---|---|---|---|
+| Silent recorder | 0% | 0% | 0% |
+| Fake pairing | 80.3% | 80.3% | 42.4% |
+| Battery drain | 95.2% | 91.9% | 75.8% |
+| Malicious command | 100% | 100% | 88.2% |
+| Replay | 93.8% | 93.8% | 0% |
+| Stealthy drain | **0%** | **72.6%** | 54.8% |
+| False alarms per patient per year | 0 | 0 | 7.6 |
+| Model size | 24 bytes | 96 bytes | 227,680 bytes |
 
-```
-LatticeHeart/
-├── README.md
-├── pyproject.toml              # package definition (pip install -e .)
-├── requirements.txt
-├── examples/                   # daily heart-rate summaries from public data (PMData, Fitabase)
-├── scripts/                    # what you run
-│   ├── run_scenarios.py        # scenarios A-G and the conclusion
-│   ├── trace_one_night.py      # one night: telemetry -> bytes -> radio -> attacker
-│   ├── trace_guardian_night.py # full Guardian flow: shield, ML-KEM seal, phone, hospital, attacker
-│   ├── trace_radio_night.py    # one patient with the physical shield, packet by packet (SINR at the spy)
-│   ├── trace_hopping.py        # one connection: channel jumps, four spies, optional shield
-│   ├── trace_attacks.py        # each Phase 4 attack, step by step
-│   ├── generate_dataset.py     # labeled dataset (CSV) and a summary
-│   ├── run_detection.py        # Phase 5: rules vs per-patient AI vs global model
-│   ├── compare_ai_placement.py # where the AI runs: Guardian, phone or cloud, and the chip estimate
-│   ├── test_real_heart.py      # the detectors with real heart rates from public wearable data
-│   └── final_table.py          # Phase 6: final table and the answer
-├── latticeheart/               # the simulator itself
-│   ├── core/                   # building blocks
-│   │   ├── crypto.py           #   math only: ECDH, ML-KEM, HKDF, AES-CCM, sealing
-│   │   ├── protocol.py         #   BLE pairing model, encrypted sessions, recording attacker's tools
-│   │   └── telemetry.py        #   synthetic daily pacemaker telemetry
-│   ├── devices/                # the characters, each with its own keys and rules
-│   │   ├── air.py              #   radio channel + spy's antenna, and the Shield
-│   │   ├── radio.py            #   physical shield: power, distance, body loss, fading, MIMO spy
-│   │   ├── hopping.py          #   BLE channel hopping (CSA #1, #2) and four spy models
-│   │   ├── implant.py          #   the pacemaker, unchanged
-│   │   ├── guardian.py         #   read-only post-quantum bridge
-│   │   ├── phone.py            #   only carries sealed packets
-│   │   └── hospital.py         #   the only one who can open them
-│   ├── attacks/                # everyone who tries to hurt the patient
-│   │   ├── quantum_attacker.py #   "harvest now, decrypt later"
-│   │   └── active_attacks.py   #   Phase 4 attacks + legitimate clinic visits
-│   ├── detection/              # how the Guardian notices attacks
-│   │   ├── monitor.py          #   what the Guardian's radio observes
-│   │   ├── dataset.py          #   labeled dataset, one row per patient per day
-│   │   ├── detectors.py        #   rules, per-patient AI, Isolation Forest, evaluation
-│   │   ├── placement.py        #   where the AI runs (delays, data exposure) and the chip estimate
-│   │   └── real_heart.py       #   real heart rates from public wearable data, swapped into the dataset
-│   └── experiments/            # research scenarios and results
-│       ├── scenarios.py        #   scenarios A-G and the full Guardian flow (returns data, prints nothing)
-│       ├── results.py          #   Phase 6: runs every experiment for the final table
-│       └── report.py           #   printing only
-└── tests/                      # 145 pytest tests (~99% coverage), same folders as latticeheart/
+What this shows:
+
+1. **On known attacks, simple rules and AI tie.** The rules are even slightly better on battery drain.
+2. **The per-patient AI wins when the attack is designed to escape the rules.** The stealthy drain stays below the fixed limit of 20 connections. The rules caught 0%, and the per-patient AI caught 72.6%.
+3. **The per-patient AI fits on a small chip:** 96 bytes. The global AI is 2,000 times larger, misses more and raises false alarms.
+4. **Far from the Guardian, almost nothing is seen.** When the attack happens out of the Guardian's radio range, only the night's telemetry is left. The malicious command still shows up (100%, because the rhythm changes), but fake pairing and replay become invisible.
+5. **The zero false alarms are an effect of the synthetic data.** With real heart rates, the AI gave about 2 false alarms per patient per year (see "With real heart rates", just below).
+6. **Where the AI runs matters for response time.** On the Guardian, alarm and shield arrive on the same night for 100% of the attacks caught. On the phone, 86%; in the cloud, 81%, because they depend on the phone being near and online (section 5.7).
+
+### With real heart rates
+
+The simulator's patients are invented, and that could make the AI look better than it is. So we tested the AI with **heart rates from real people**. We found no public data from pacemaker patients, day by day, over months. So we used free public data from Fitbit watches worn by ordinary volunteers:
+
+- **PMData** (Thambawita and colleagues, 2020): 16 people in Norway, about 5 months (November 2019 to March 2020), one heart-rate reading every 5 seconds.
+- **Fitabase Fitbit data** (Furberg and colleagues, 2016): 15 people, up to 6 weeks.
+
+We grouped each person's heart rate into per-minute averages and then into a daily summary: average, minimum and maximum. Days with less than 10 hours of watch on the wrist were ignored. Each simulated patient received the days of one real person, in order. Everything else stayed simulated: radio, battery, attacks and clinic visits. We also applied the pacemaker rule that does not let the heart drop below the programmed minimum rate. That way, a malicious command that raises this rate still shows up in the heart rate.
+
+**First test, heart rates only.** The AI learned each person's normal in the first 60 days and looked at the following days, with no attack at all. So any alarm here is false:
+
+| Limit (how many times the usual variation) | False alarms per person per year |
+|---|---|
+| 4 times | 7.5 |
+| 5 times | 4.3 |
+| 6 times (what the AI uses) | 1.6 |
+
+Thirteen of the 16 people had no alarm at all at the limit of 6. The other three had whole days with the heart much faster than their normal, for example on January 1st. We do not know the reason for each (a party, illness, stress), because the data does not say.
+
+**Second test, complete.** We used the same 80 simulated people with invented heart rates and then with real heart rates, from the 10 PMData volunteers who had at least 137 days of data:
+
+| | Rules, invented | AI, invented | Rules, real | AI, real |
+|---|---|---|---|---|
+| False alarms per patient per year | 0 | 0 | 0 | 1.9 |
+| Fake pairing | 86.2% | 86.2% | 86.2% | 86.2% |
+| Battery drain | 96.2% | 88.5% | 96.2% | 88.5% |
+| Malicious command | 100% | 100% | 100% | 100% |
+| Replay | 97.1% | 97.1% | 97.1% | 97.1% |
+| Stealthy drain | 0% | 69.0% | 0% | 69.0% |
+
+What this shows:
+
+1. **With real heart rates, false alarms appear that the invented ones did not give:** about 2 per patient per year. Ordinary day-to-day variation is similar in both cases (3 to 4 beats per minute). What the invented data lacked were the rare, unusual days.
+2. **The AI keeps catching the attacks just as well.** The attacks show up in the radio and in the pacemaker's programmed rhythm, not in the natural heart rate.
+3. **The fixed rules are not affected,** because they do not look at heart rate.
+4. **Two false alarms per year seem acceptable,** since each one only warns and turns on the shield for a short time. But it is a real cost, and anyone using the Guardian needs to know it. Lowering the limit to catch more attacks would increase false alarms.
+
+*Limits: the volunteers do not have pacemakers, a wrist watch measures with more error than an implant, and 16 people is few.*
+
+## 7.8 The final table
+
+Each column adds one layer of protection to the previous column. Shield assumed at 90%.
+
+| Threat | Today | Guardian with crypto only | + shield | + AI |
+|---|---|---|---|---|
+| Silent quantum recorder (radio) | 100% of nights read | 100% of nights read | 0% of nights read (1.2% of pairings broken); spy in a fixed position: 10.2% | same (not seen) |
+| Phone uploads recorded | exposed (assumption: apps use ordinary internet cryptography, which the quantum computer would break) | 0% opened | 0% opened | 0% opened |
+| Fake pairing | not seen | not seen | not seen | seen in 80.3% |
+| Battery drain | not seen | not seen | not seen | seen in 91.9% |
+| Malicious command | not seen | not seen | not seen | seen in 100% |
+| Replay | not seen | not seen | not seen | seen in 93.8% |
+| Stealthy drain | not seen | not seen | not seen | seen in 72.6% (rules: 0%) |
+
+**And the two hypotheses from chapter 4?** The simulator's result is the same under both, because the radio protocol is the same: the handshake is still ECDH, whether it lives in firmware (hypothesis A) or in hardware (hypothesis B). What changes is the Guardian's role. Under hypothesis A, it protects until a firmware update is proven safe. Under hypothesis B, it is the only possible protection until the implant is replaced.
+
+## 7.9 How to reproduce the results
+
+```bash
+pip install -r requirements.txt
+python scripts/run_scenarios.py          # scenarios A to G (sections 7.3 to 7.5)
+python scripts/trace_guardian_night.py   # one Guardian night, step by step
+python scripts/trace_radio_night.py      # physical shield, packet by packet (Scenario F)
+python scripts/trace_hopping.py          # one connection: channel hops and the four spies (Scenario G)
+python scripts/trace_attacks.py          # the six attacks (section 7.6)
+python scripts/run_detection.py          # rules against AI (section 7.7)
+python scripts/compare_ai_placement.py   # where the AI runs: Guardian, phone or cloud (section 5.7)
+python scripts/test_real_heart.py --daily examples/real_heart_daily_pmdata.csv --baseline 60 --min-test-days 75   # the AI with real heart rates (section 7.7)
+python scripts/final_table.py            # the final table (section 7.8)
 ```
 
-## Roadmap
+The key bytes change on every run, because they are random. Scenario C also uses a random patient, so the number of arrhythmia episodes changes. The percentages of scenarios D, E, F and G and of detection use fixed seeds and repeat.
 
-- [x] **Phase 1:** find the weak link (ECDH P-256; AES-128 is fine; LTK reused for years)
-- [x] **Phase 2:** basic simulator comparing direct pairing with the Guardian
-- [x] **Phase 3:** realistic simulator
-  - [x] Secure Connections bit in Pairing Request/Response
-  - [x] Synthetic implant telemetry
-  - [x] Scenario C: years under the same LTK
-  - [x] Device objects: Implant, Guardian (read-only), Phone (carrier only), Hospital
-  - [x] ML-KEM-768 sealing from the Guardian to the hospital
-  - [x] Scenario D: Guardian with a radio shield during every exchange
-  - [x] Scenario E: the same shield against three spy models (independent, per exchange, fixed position)
-  - [x] Scenario F: physical radio model (distance, jam power, body loss, fading, MIMO spy)
-  - [x] Scenario G: frequency hopping against four spies, shield on the current channel only
-- [x] **Phase 4:** simulated attacks (passive recorder, fake pairing, battery drain, malicious command, replay) producing a labeled dataset
-- [x] **Phase 5:** anomaly detection compared against a simple rule-based baseline
-  - [x] Where the AI runs: Guardian vs phone vs cloud, and whether it fits a small chip
-  - [x] The AI with real heart rates from public wearable data (PMData, Fitabase)
-- [x] **Phase 6:** final results table (attack × protection layer)
+More detail on the code (package layout, per-scenario explanations and step-by-step example outputs) is in the [technical documentation](docs/TECHNICAL.md).
 
-The study closed after Phase 6. Building hardware and testing the shield with real radios are out of scope (see [Project status](#project-status-finished-december-25-2026)).
+## Sources for this chapter
 
-## Known simplifications
+- LatticeHeart repository (this study's simulator).
+- NIST FIPS 203 (2024). *Module-Lattice-Based Key-Encapsulation Mechanism Standard* (ML-KEM).
+- Bluetooth SIG. *Bluetooth Core Specification*, Vol. 3, Part H (Security Manager Protocol).
+- Zhang, M.; Raghunathan, A.; Jha, N. K. (2013). *MedMon: Securing Medical Devices Through Wireless Monitoring and Anomaly Detection*. IEEE Transactions on Biomedical Circuits and Systems.
+- Liu, F. T.; Ting, K. M.; Zhou, Z.-H. (2008). *Isolation Forest*. IEEE ICDM.
+- Gollakota, S. et al. (2011). *They Can Hear Your Heartbeats: Non-Invasive Security for Implantable Medical Devices*. ACM SIGCOMM.
+- Tippenhauer, N. O. et al. (2013). *On Limitations of Friendly Jamming for Confidentiality*. IEEE S&P.
 
-- The BLE functions f4, f5, f6 and the AES-based session key derivation are replaced by **HKDF-SHA256**. Message order, sizes and what travels in the clear follow the Bluetooth Core Specification.
-- The ML-KEM pairing on the hospital leg is **our proposal**, not part of the Bluetooth standard.
-- Telemetry and its binary layout are our own design, not any manufacturer's format.
-- Phase 4 attacks are simplified on purpose: battery cost per connection, the command format and the "normal" noise are our own choices. Because the data is synthetic, a detector that does well here has only shown it can learn **our** model, not real-world traffic.
-- Shor's algorithm is simulated with an oracle, as explained above.
-- **The shield is the weakest part of the model.** "Effectiveness" is a single number standing in for distance, antennas and power. Scenario D jams each packet independently, which is optimistic; Scenario E shows that a spy in a fixed good spot breaks about 100% minus the effectiveness of all pairings. Scenario F adds a physical model (path loss, body loss, shadowing, Rayleigh fading, a MIMO spy as a fixed number of dB cancelled), but every number in it is a textbook guess: no measurement, no real antenna patterns, no body model, and the shadowing of the two links is drawn independently. It also assumes the Guardian knows the hop sequence and can still hear the implant while jamming (full-duplex), which has not been shown on a BLE wearable. The shield only covers exchanges the Guardian starts; active attackers come in Phase 4.
-- **Scenario G** puts one packet per side in each event, uses 27-byte packets, a 30 ms interval and "3 sightings" for a lone sniffer to work out the jumps, and assumes the spy is in range for the whole connection.
-- **Where the AI runs** uses guessed link chances and treats each night as one moment. The chip estimate counts operations instead of measuring a real chip, and leaves out what else the Guardian's chip must run (Bluetooth, ML-KEM).
+# 8. Limitations
 
-## Disclaimer
+Every study has limits. These are this one's, explained directly.
 
-- **Defensive academic study.** The goal is to protect patients. No test was done on real implants or people. Attacks are described only as far as needed to explain the defenses.
-- **Medical device:** a device that connects to a pacemaker would need approval from health regulators (e.g. ANVISA in Brasil, FDA in the US), clinical trials and the implant manufacturer's involvement.
-- **Radio shield (jamming):** signal-blocking devices are restricted by law. In Brasil, Anatel Resolution No. 760/2023 bans selling, owning and using them; only public bodies can be authorized (prisons, public security, defense), and we found no research exception. In the US, the FCC prohibits their sale and use by the public. In our reading, a shield like the Guardian's could not be authorized under current rules. This is our reading, not legal advice. The shield exists here only as a simulated concept.
+## 8.1 The conversation between the implant and the Guardian still uses the old method
+
+The Guardian does not change the implant. Between the two, the conversation still uses ECDH, the method a quantum computer would break. The radio shield lowers the chance of someone recording this conversation, but it does not change the math. If the pairing is recorded a single time, every following night is exposed (Scenario C).
+
+## 8.2 The shield is the weakest part of the model
+
+- **In scenarios D and E, the shield's strength is a guess.** A single number ("effectiveness") sums up distance, antennas and power. We do not know what a real shield can achieve.
+- **The spy's position changes everything.** With the same 90% shield, the result ranges from 1.2% to 9.2% of pairings broken, depending on the spy (Scenario E). Against a well-placed spy, the shield must get close to 100%.
+- **Scenario F's radio model is also simple.** It accounts for distance, body loss and natural signal variations, but all the numbers come from textbooks, not measurements. We did not simulate a real body or real antennas. Body loss, the most uncertain number, moves the result from 0% to 59% of pairings broken.
+- **A multi-antenna spy** can cancel part of the shield's noise (Tippenhauer and colleagues, 2013). In Scenario F, such a spy went from 0% to up to 46% of pairings broken when the shield was weak.
+- **Listening while making noise** has never been done on a small Bluetooth device. According to Scenario F, the Guardian would need to cancel 52 to 72 dB of its own noise, that is, make it 100 thousand to 10 million times weaker inside itself.
+- **Channel hopping hides nothing.** The hop data travels in the clear at the start of each connection. Three cheap radios record everything when the shield is off (Scenario G). Scenario G also simplifies: one packet per side on each hop, short packets and a spy in range for the whole connection.
+- **The shield only covers conversations the Guardian starts.** If another device talks to the implant, the shield only turns on if the AI notices.
+
+## 8.3 Active attacks are not prevented
+
+The Guardian only reads, it never sends commands. If the implant accepts pairing from any device, a fake device can pair and send commands, with or without the Guardian. The AI only warns and turns on the shield.
+
+## 8.4 The data is invented
+
+The patient, the attacks and "normal daily life" were invented by us in the simulator. That is why the attacks are easy to separate from normal days, and the result of zero false alarms does not hold in the real world. An AI that does well here has only shown that it learned **our** model, not real patients.
+
+We have partly tested this already: with real heart rates from 16 volunteers wearing Fitbit watches (section 7.7), the AI gave about 2 false alarms per person per year, instead of zero. But these volunteers do not have pacemakers, and the radio, the battery and the attacks remain invented.
+
+## 8.5 Simplifications in Bluetooth
+
+Some of Bluetooth's internal calculations (those that create the keys from the agreed secret) were replaced by a similar, simpler calculation (HKDF). The order of messages, the sizes and what travels in the clear follow the official specification. The format of the implant's data is ours, not a manufacturer's. Using ML-KEM between the Guardian and the hospital is our proposal, not part of the Bluetooth standard.
+
+## 8.6 Lack of manufacturer data
+
+We do not know where the cryptography runs inside the implant (chapter 4), whether it accepts pairing from any device, how many devices it keeps paired, or whether a paired device can send commands. In the simulator, each of these unknowns became an option that can be switched on or off.
+
+## 8.7 Other limitations
+
+- **It only applies to Bluetooth implants.** Implants that use the MICS radio band have other risks.
+- **Nobody knows when the quantum computer will arrive.** Estimates vary widely.
+- **The Guardian itself can be attacked,** and it keeps the implant's key. See [chapter 6](#6-threat-model-of-the-guardian-what-if-someone-attacks-the-guardian-itself).
+- **Blocking radio signals is banned in Brasil, with exceptions only for public bodies.** See the [Disclaimer](#disclaimer).
+
+# 9. Conclusion: what we did and what was left out
+
+## 9.1 The final scope: a cryptography study
+
+This work is **a study**, focused on the **cryptography** (encryption) of Bluetooth pacemakers in the face of the quantum computer. It is not a product project.
+
+On December 25, 2026, we decided to close the work here. Building the real Guardian, testing the shield with real radios and taking the idea to manufacturers and regulators are other projects, much larger ones, that would need a team, a lab, authorizations and money. They are recorded below as **out of scope**, so that it is clear what this study shows and what it does not.
+
+## 9.2 What we did
+
+1. **We found the weak link.** In Bluetooth pairing, the implant and the reader agree on the key with ECDH P-256, which a quantum computer would break. AES-128, which scrambles the data afterwards, stays safe (chapter 2).
+2. **We showed why the problem already exists today.** Through the "harvest now, decrypt later" attack, someone can record the conversation now and decrypt it in the future. Since the implant uses the same key (LTK) for years, a single recording of the pairing opens years of data (chapters 2 and 7, Scenario C).
+3. **We gathered what is known and what is not** about manufacturers: which implants use Bluetooth and where the cryptography likely runs inside the chip. Since manufacturers do not publish this, we worked with two well-founded hypotheses (chapter 4).
+4. **We explained the 5-to-8-year risk window:** implants placed before the quantum computer arrives still work for a few years after it, until the generator is replaced (chapter 4).
+5. **We proposed the Guardian Device:** an external, temporary, read-only device that talks to the implant the old way and sends the data to the hospital with post-quantum cryptography (ML-KEM). It also has a radio shield and a simple AI, which runs on the Guardian itself (chapter 5).
+6. **We mapped how the Guardian itself could be attacked** and which design rules reduce the damage (chapter 6).
+7. **We built the LatticeHeart simulator,** in Python, with real cryptography and 145 automated tests. The code is in this repository (chapter 3).
+8. **We tested the proposal in the simulator,** in seven scenarios (A to G), with attacks that only listen and attacks that act, and compared simple rules with the AI. We also tested the AI with heart rates from real people (chapter 7).
+9. **We answered the research question** (section 9.3).
+
+## 9.3 The answer
+
+The question was: **can people who already have an implant be protected by an external device, or does the wireless hop between the implant and the Guardian make that impossible?**
+
+The answer, in the simulator, is **yes, largely, but not completely**:
+
+- **The path to the hospital is protected.** With ML-KEM, the quantum computer opens nothing on this hop.
+- **The hop between the implant and the Guardian still uses the old method (ECDH).** Cryptography alone does not solve this hop. Only the radio shield can make recording harder, and how much it helps depends on assumptions we did not measure.
+- **Active attacks are noticed, but not prevented.** The Guardian only reads and does not change the implant's rules.
+- **A silent recorder is detected by nothing.**
+
+The result holds under both hypotheses of chapter 4. The final solution is still to replace the implant with a model that has post-quantum cryptography from the factory. The Guardian is a bridge until then.
+
+## 9.4 What was left out, and why
+
+| What was left out | Why | What it means for the results |
+|---|---|---|
+| **Building the real Guardian** (physical device) | Outside the focus, which is cryptography. It would need hardware engineering, clinical trials and approval from Anvisa (Brasil's health regulator). | The Guardian exists only as a proposal and in the simulator. |
+| **Testing the shield with real radios** (bench test) | Outside the focus. Also, Anatel's rule bans owning and using signal jammers, with no exception for research (see the Disclaimer). A test plan was written on December 24, 2026, but nothing was bought, powered or sent. | The shield's strength remains an **assumption**. It is the weakest point of the study. |
+| **Consulting Anatel** | The bench test will not be done, so the consultation is not needed. The question was drafted in the plan, not sent. | The reading of the law is ours, not legal advice. |
+| **Asking manufacturers** | They are very unlikely to answer (section 4.6). | Where the cryptography runs remains a hypothesis. |
+| **Testing with data from pacemaker patients** | We found no public data from these patients. | The AI was tested with invented patients and with volunteers wearing Fitbit watches, not with real patients. |
+| **Measuring body loss and a real antenna model** | It would need a specialized lab. | The radio numbers come from textbooks, and body loss changes the result a lot (chapter 8). |
+| **Visual interface and API for the simulator** | Left for whenever a colleague wants to build the front-end. | It does not affect the results. The simulator runs from the command line. |
+| **Validating the simulator with a cardiologist** | Beyond the reach of this study. | The format of the implant's data is ours, not a manufacturer's. |
+
+## 9.5 If someone wants to continue
+
+These are the paths that would change the result most, in order of importance. They are not part of this study.
+
+1. **Measure a real shield,** in an authorized lab and within the law, to replace the model's main assumption with a measurement.
+2. **Test the AI with real pacemaker data,** in partnership with a hospital or manufacturer.
+3. **Answer the questions only manufacturers can answer:**
+   - Does the implant accept pairing from any device, or only at the clinic?
+   - Can a paired device program the implant?
+   - Can the implant forget an old pairing?
+   - Can the handshake (ECDH) be updated by firmware (hypothesis A)?
+4. **Study the legal and medical side:** what Anatel and Anvisa would require of a device like the Guardian.
+
+# 10. References
+
+*References follow the ABNT standard from Brasil, used in the original Portuguese text.*
+
+AGÊNCIA NACIONAL DE TELECOMUNICAÇÕES (Brasil). **Resolution No. 760, of February 6, 2023**. On radiocommunication signal jammers. Brasília: Anatel, 2023. Available at: https://www.normasbrasil.com.br/norma/resolucao-760-2023_442215.html. Accessed: 22 Dec. 2026.
+
+BABBUSH, R.; NEVEN, H. **Safeguarding cryptocurrency by disclosing quantum vulnerabilities responsibly**. Google Research Blog, 2026. Available at: https://research.google/blog/safeguarding-cryptocurrency-by-disclosing-quantum-vulnerabilities-responsibly/. Accessed: 22 Dec. 2026.
+
+BLUETOOTH SPECIAL INTEREST GROUP. **Bluetooth Core Specification**. Vol. 3, Part H: Security Manager Specification. Kirkland: Bluetooth SIG. Available at: https://www.bluetooth.com/specifications/specs/. Accessed: 22 Dec. 2026.
+
+BLUETOOTH SPECIAL INTEREST GROUP. **Bluetooth Core Specification**. Vol. 6, Part B: Link Layer Specification (section 4.5.8, channel selection algorithms #1 and #2) and Part C: Sample Data. Kirkland: Bluetooth SIG. Available at: https://www.bluetooth.com/specifications/specs/. Accessed: 24 Dec. 2026.
+
+BOUR, G.; MOE, M. E. G.; BORGAONKAR, R. Experimental security analysis of connected pacemakers. *In*: INTERNATIONAL JOINT CONFERENCE ON BIOMEDICAL ENGINEERING SYSTEMS AND TECHNOLOGIES (BIOSTEC), 15., 2022. **Proceedings** [...]. Volume 1: BIODEVICES. Setúbal: SciTePress, 2022. p. 35-45. DOI: 10.5220/0010816900003123.
+
+CAIN, M.; XU, Q.; KING, R.; PICARD, L. R. B.; LEVINE, H.; ENDRES, M.; PRESKILL, J.; HUANG, H.-Y.; BLUVSTEIN, D. Shor's algorithm is possible with as few as 10,000 reconfigurable atomic qubits. **arXiv**, 2603.28627, 30 Mar. 2026. Available at: https://arxiv.org/abs/2603.28627. Accessed: 22 Dec. 2026.
+
+CYBERSECURITY AND INFRASTRUCTURE SECURITY AGENCY (United States). **ICSMA-17-241-01**: Abbott Laboratories' Accent/Anthem, Accent MRI, Assurity/Allure, and Assurity MRI pacemaker vulnerabilities. Washington, DC: CISA, 2017. Available at: https://www.cisa.gov/news-events/ics-medical-advisories/icsma-17-241-01. Accessed: 22 Dec. 2026.
+
+CYBERSECURITY AND INFRASTRUCTURE SECURITY AGENCY (United States). **ICSMA-19-080-01**: Medtronic Conexus radio frequency telemetry protocol. Washington, DC: CISA, 2019. Available at: https://www.cisa.gov/news-events/ics-medical-advisories/icsma-19-080-01. Accessed: 22 Dec. 2026.
+
+DENNING, T.; FU, K.; KOHNO, T. Absence makes the heart grow fonder: new directions for implantable medical device security. *In*: USENIX WORKSHOP ON HOT TOPICS IN SECURITY (HotSec), 3., 2008, San Jose. **Proceedings** [...]. Berkeley: USENIX, 2008. Available at: https://www.usenix.org/conference/hotsec-08/absence-makes-heart-grow-fonder-new-directions-implantable-medical-device. Accessed: 22 Dec. 2026.
+
+FOOD AND DRUG ADMINISTRATION (United States). **Cybersecurity in medical devices**: quality system considerations and content of premarket submissions. Silver Spring: FDA, 2025. Available at: https://www.fda.gov/medical-devices/digital-health-center-excellence/cybersecurity-medical-devices-frequently-asked-questions-faqs. Accessed: 22 Dec. 2026.
+
+FURBERG, R.; BRINTON, J.; KEATING, M.; ORTIZ, A. **Crowd-sourced Fitbit datasets 03.12.2016-05.12.2016**. [S. l.]: Zenodo, 2016. Dataset. DOI: 10.5281/zenodo.53894.
+
+GOLLAKOTA, S.; HASSANIEH, H.; RANSFORD, B.; KATABI, D.; FU, K. They can hear your heartbeats: non-invasive security for implantable medical devices. *In*: ACM SIGCOMM CONFERENCE, 2011, Toronto. **Proceedings** [...]. New York: ACM, 2011. p. 2-13.
+
+HALPERIN, D.; HEYDT-BENJAMIN, T. S.; RANSFORD, B.; CLARK, S. S.; DEFEND, B.; MORGAN, W.; FU, K.; KOHNO, T.; MAISEL, W. H. Pacemakers and implantable cardiac defibrillators: software radio attacks and zero-power defenses. *In*: IEEE SYMPOSIUM ON SECURITY AND PRIVACY, 2008, Oakland. **Proceedings** [...]. Los Alamitos: IEEE, 2008. p. 129-142. DOI: 10.1109/SP.2008.31.
+
+KATZ, D.; AKIYAMA, T. Pacemaker longevity: the world's longest-lasting VVI pacemaker. **Annals of Noninvasive Electrocardiology**, v. 12, n. 3, p. 223-226, 2007. DOI: 10.1111/j.1542-474X.2007.00165.x. Available at: https://pmc.ncbi.nlm.nih.gov/articles/PMC6931941. Accessed: 22 Dec. 2026.
+
+LATTICEHEART. **Simulator of pacemaker BLE pairing against a future quantum attacker**. Code repository, 2026.
+
+LIU, F. T.; TING, K. M.; ZHOU, Z.-H. Isolation forest. *In*: IEEE INTERNATIONAL CONFERENCE ON DATA MINING (ICDM), 8., 2008, Pisa. **Proceedings** [...]. Los Alamitos: IEEE, 2008. p. 413-422. DOI: 10.1109/ICDM.2008.17.
+
+MEDTRONIC. **SweynTooth vulnerabilities**. Security bulletin. Minneapolis: Medtronic, 4 Mar. 2020. Available at: https://www.medtronic.com/en-us/e/product-security/security-bulletins/medtronic-security-alert-sweyntooth.html. Accessed: 22 Dec. 2026.
+
+MEDTRONIC, INC. **Establishing a secure communication link**. Assignee: Medtronic, Inc. US 12.088.634. Filed: 5 Dec. 2022. Granted: 10 Sep. 2024. Available at: https://patents.justia.com/patent/12088634. Accessed: 22 Dec. 2026.
+
+MIT NEWS. **New chip can protect wireless biomedical devices from quantum attacks**. Cambridge: Massachusetts Institute of Technology, 23 Apr. 2026. Available at: https://news.mit.edu/2026/new-chip-can-protect-wireless-biomedical-devices-from-quantum-attacks-0423. Accessed: 22 Dec. 2026.
+
+MOSCA, M.; PIANI, M. **Quantum threat timeline report**. 7. ed. Toronto: Global Risk Institute; evolutionQ, 2026.
+
+NATIONAL INSTITUTE OF STANDARDS AND TECHNOLOGY (United States). **FIPS 203**: module-lattice-based key-encapsulation mechanism standard. Gaithersburg: NIST, 2024. DOI: 10.6028/NIST.FIPS.203.
+
+NATIONAL INSTITUTE OF STANDARDS AND TECHNOLOGY (United States). **FIPS 204**: module-lattice-based digital signature standard. Gaithersburg: NIST, 2024. DOI: 10.6028/NIST.FIPS.204.
+
+NATIONAL INSTITUTE OF STANDARDS AND TECHNOLOGY (United States). **NIST IR 8547**: transition to post-quantum cryptography standards. Final version. Gaithersburg: NIST, 2026.
+
+NATIONAL SECURITY AGENCY (United States). **Commercial National Security Algorithm Suite 2.0 (CNSA 2.0)**. Fort Meade: NSA, 2022.
+
+NORDIC SEMICONDUCTOR. **nRF52805 System-on-Chip**: product page. Trondheim: Nordic Semiconductor, [n.d.]. Available at: https://www.nordicsemi.com/Products/nRF52805. Accessed: 23 Dec. 2026.
+
+NORDIC SEMICONDUCTOR. **nRF52840 System on Chip**: product page. Trondheim: Nordic Semiconductor, [n.d.]. Available at: https://www.nordicsemi.com/Products/nRF52840. Accessed: 23 Dec. 2026.
+
+QUTECH. **What do new quantum resource estimates mean for encryption?** Delft: QuTech, 9 Apr. 2026. Available at: https://qutech.nl/2026/04/09/expert-commentary-what-do-new-quantum-resource-estimates-mean-for-encryption/. Accessed: 22 Dec. 2026.
+
+SORBER, J.; SHIN, M.; PETERSON, R.; CORNELIUS, C.; MARE, S.; PRASAD, A.; MAROIS, Z.; SMITHAYER, E.; KOTZ, D. An amulet for trustworthy wearable mHealth. *In*: WORKSHOP ON MOBILE COMPUTING SYSTEMS AND APPLICATIONS (HotMobile), 13., 2012, San Diego. **Proceedings** [...]. New York: ACM, 2012. DOI: 10.1145/2162081.2162092. Available at: https://cs.dartmouth.edu/dfk/research/sorber-amulet/index.html. Accessed: 22 Dec. 2026.
+
+THE QUANTUM INSIDER. **U.S. restricts exports of critical quantum computing technologies**. 14 Dec. 2026. Available at: https://thequantuminsider.com/2026/12/14/u-s-restricts-exports-of-critical-quantum-computing-technologies/. Accessed: 22 Dec. 2026.
+
+THAMBAWITA, V. *et al.* PMData: a sports logging dataset. *In*: ACM MULTIMEDIA SYSTEMS CONFERENCE (MMSys), 11., 2020, Istanbul. **Proceedings** [...]. New York: ACM, 2020. p. 231-236. DOI: 10.1145/3339825.3394926. Data at: https://datasets.simula.no/pmdata/. Accessed: 24 Dec. 2026.
+
+TIPPENHAUER, N. O.; MALISA, L.; RANGANATHAN, A.; CAPKUN, S. On limitations of friendly jamming for confidentiality. *In*: IEEE SYMPOSIUM ON SECURITY AND PRIVACY, 2013, Berkeley. **Proceedings** [...]. Los Alamitos: IEEE, 2013. p. 160-173. DOI: 10.1109/SP.2013.21. Available at: https://publications.cispa.saarland/2684. Accessed: 22 Dec. 2026.
+
+XU, F.; QIN, Z.; TAN, C. C.; WANG, B.; LI, Q. IMDGuard: securing implantable medical devices with the external wearable guardian. *In*: IEEE INFOCOM, 2011, Shanghai. **Proceedings** [...]. Los Alamitos: IEEE, 2011. p. 1862-1870. DOI: 10.1109/INFCOM.2011.5934987.
+
+ZHANG, M.; RAGHUNATHAN, A.; JHA, N. K. MedMon: securing medical devices through wireless monitoring and anomaly detection. **IEEE Transactions on Biomedical Circuits and Systems**, v. 7, n. 6, p. 871-881, Dec. 2013. DOI: 10.1109/TBCAS.2013.2245664.
+
+**Notes on the references**
+
+- Denning et al. (HotSec 2008): the papers from this workshop were published online only, without page numbers, so the reference has no pages.
+- Sorber et al. (HotMobile 2012): the paper number in the ACM proceedings could not be checked, because the ACM and Dartmouth sites did not open.
+- The 2024 survey on Bluetooth pairing in pacemakers, cited in the initial proposal, was left out because we could not find the full reference.
+
+# Disclaimer
+
+This is an **academic study of cryptography and security**. The Guardian Device is a **research proposal**, tested in a simulator. It **is not a product**, it was not built and it must not be used on patients. Building the device was left out of the scope of this study (chapter 9).
+
+## About the radio shield (jamming)
+
+- Devices that block radio signals are **restricted by law**. In Brasil, [Anatel Resolution No. 760 of 2023](https://informacoes.anatel.gov.br/legislacao/resolucoes/2023/1842-resolucao-760) bans selling, owning and using signal jammers. The exceptions are for public bodies, in cases such as prisons, public security and defense. Private individuals and companies cannot be authorized, and we found no exception for research. In the US, the FCC bans their sale and use by the public.
+- In our reading, a shield like the Guardian's **could not be authorized under the current rule**. For a patient to use one, the rule itself would have to change, in Brasil and probably in other countries. No request or consultation was made to Anatel.
+- **What we could not check:** Anatel Resolution No. 792, of October 2026, changed several rules, and we could not read its text. On December 24, 2026, Anatel's page still showed the ban. This is our reading, not legal advice.
+
+## About the Guardian as a medical device
+
+- A device that connects to a pacemaker would be a **medical device** and would need approval from **Anvisa** in Brasil (and from the FDA in the US), plus clinical trials and the involvement of the implant's manufacturer.
+
+## About ethics
+
+- The study is **defensive**: the goal is to protect patients. No test was done on real implants or on people. The attacks described appear only as far as needed to explain the defenses.
