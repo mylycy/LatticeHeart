@@ -4,6 +4,36 @@
 
 > ⚠️ **Academic research only.** This is a cryptography and security study run entirely in simulation. The *Guardian Device* described here is a research proposal: it was never built, it is not a medical device, and nothing here should be used with real implants or patients. See [Disclaimer](#disclaimer).
 
+## Project status: finished (December 25, 2026)
+
+LatticeHeart is a **finished study focused on encryption**. It is not a product, and there are no plans to build hardware.
+
+**The answer, in simulation: yes, largely, but not completely.**
+
+- **Guardian to hospital:** protected. No ML-KEM-768 sealed packet was opened by the attacker in any scenario.
+- **Implant to Guardian:** still ECDH. Cryptography alone cannot fix this hop. Only the radio shield can make recording harder, and how much it helps rests on assumptions we did not measure.
+- **Active attacks:** detected, not prevented. The Guardian is read-only and cannot change the implant's rules.
+- **A silent recorder:** nothing detects it.
+
+### What was done
+
+- Found the weak link: ECDH P-256 at BLE pairing (broken by Shor's algorithm), while AES-128 stays safe; the LTK is reused for years.
+- Built a simulator with real cryptography (ECDH P-256, AES-CCM, ML-KEM-768) and a faithful model of BLE Secure Connections pairing.
+- Ran seven scenarios (A to G): today, the Guardian, years under one key, the radio shield (simple, spy position, radio physics) and frequency hopping.
+- Simulated active attacks (fake pairing, battery drain, malicious command, replay, stealthy drain) and compared simple rules with a small per-patient AI, including a test with real heart rates from public wearable data.
+- Produced a final results table (attack × protection layer) and 145 automated tests (~99% coverage).
+
+### What was left out (out of scope)
+
+| Left out | Why | What it means for the results |
+|---|---|---|
+| Building a physical Guardian | Outside the encryption focus; would need hardware engineering, clinical trials and health regulator approval | The Guardian exists only as a proposal and in code |
+| Bench test of the shield with real radios | Outside the focus; in Brasil, Anatel Resolution No. 760/2023 bans owning and using signal jammers, with no research exception found. A plan was written, but nothing was bought, powered or sent | Shield strength remains an **assumption**, the weakest part of the study |
+| Data from real pacemaker patients | No public dataset found | The AI was tested on synthetic patients and on wearable heart rates from volunteers without pacemakers |
+| Manufacturer answers (where the crypto runs, pairing rules) | Very unlikely to be published | Two hypotheses are used instead; both give the same simulation result |
+| Body loss and antenna measurements | Needs a specialized lab | Radio numbers are textbook guesses |
+| API and visual front-end | Left for a possible future front-end | Does not affect results; the simulator runs from the command line |
+
 ## The problem
 
 Some modern pacemakers and defibrillators talk to phones and clinic tablets over **Bluetooth Low Energy (BLE)**. When they pair, both sides agree on a key using **ECDH P-256**. Then they protect the data with **AES-128**.
@@ -25,7 +55,7 @@ A small device the patient carries, acting as a **post-quantum bridge** until th
 - **Read-only:** it reads telemetry and never reprograms the implant.
 - **Keeps the key:** the bonded LTK lives in the Guardian, not on the phone. The phone only carries sealed packets.
 - **Post-quantum to the hospital:** the Guardian to hospital link uses **ML-KEM-768** (NIST FIPS 203), which Shor's algorithm does not break.
-- **Planned:** a short-range radio shield during exchanges, and anomaly detection that alerts on suspicious activity around the implant.
+- **Simulated only:** a short-range radio shield during exchanges, and anomaly detection that alerts on suspicious activity around the implant.
 
 The open research question is the last radio hop: **the implant to Guardian link still uses ECDH.** LatticeHeart measures how much that limits the protection.
 
@@ -820,7 +850,7 @@ LatticeHeart/
 
 - [x] **Phase 1:** find the weak link (ECDH P-256; AES-128 is fine; LTK reused for years)
 - [x] **Phase 2:** basic simulator comparing direct pairing with the Guardian
-- [ ] **Phase 3:** realistic simulator
+- [x] **Phase 3:** realistic simulator
   - [x] Secure Connections bit in Pairing Request/Response
   - [x] Synthetic implant telemetry
   - [x] Scenario C: years under the same LTK
@@ -835,6 +865,8 @@ LatticeHeart/
   - [x] Where the AI runs: Guardian vs phone vs cloud, and whether it fits a small chip
   - [x] The AI with real heart rates from public wearable data (PMData, Fitabase)
 - [x] **Phase 6:** final results table (attack × protection layer)
+
+The study closed after Phase 6. Building hardware and testing the shield with real radios are out of scope (see [Project status](#project-status-finished-december-25-2026)).
 
 ## Known simplifications
 
@@ -851,4 +883,4 @@ LatticeHeart/
 
 - **Defensive academic study.** The goal is to protect patients. No test was done on real implants or people. Attacks are described only as far as needed to explain the defenses.
 - **Medical device:** a device that connects to a pacemaker would need approval from health regulators (e.g. ANVISA in Brasil, FDA in the US), clinical trials and the implant manufacturer's involvement.
-- **Radio shield (jamming):** signal-blocking devices are restricted by law. In Brasil, Anatel only allows them in special cases (Anatel Resolution No. 760/2023); in the US, the FCC prohibits their sale and use by the public. The shield exists here only as a simulated concept.
+- **Radio shield (jamming):** signal-blocking devices are restricted by law. In Brasil, Anatel Resolution No. 760/2023 bans selling, owning and using them; only public bodies can be authorized (prisons, public security, defense), and we found no research exception. In the US, the FCC prohibits their sale and use by the public. In our reading, a shield like the Guardian's could not be authorized under current rules. This is our reading, not legal advice. The shield exists here only as a simulated concept.
