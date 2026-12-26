@@ -1,7 +1,5 @@
 # Guardian Device: proteção pós-quântica para marca-passos já implantados
 
-*Estudo em formato de TCC, versão final. Autoria: Alexys. Versão de 25/12/2026: o estudo está encerrado, com foco na criptografia. O capítulo 9 resume o que fizemos, a resposta e o que ficou de fora.*
-
 > **English version (main):** [README](../README.md). Documentação técnica do código (em inglês): [TECHNICAL.md](TECHNICAL.md).
 
 ## Sumário

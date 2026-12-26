@@ -2,8 +2,6 @@
 
 ## Guardian Device: post-quantum protection for pacemakers that are already implanted
 
-*A study in undergraduate thesis (TCC) format, final version. Author: Alexys. Version of December 25, 2026: the study is closed, with its focus on cryptography. Chapter 9 summarizes what we did, the answer and what was left out.*
-
 > **Versão em português (PT-BR):** [docs/tcc-pt-br.md](docs/tcc-pt-br.md)
 >
 > **Code documentation** (package layout, scenario details, example outputs): [docs/TECHNICAL.md](docs/TECHNICAL.md)
