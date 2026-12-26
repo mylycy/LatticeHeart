@@ -208,6 +208,8 @@ Both answers would be useful. A "yes, with conditions" gives a reference design.
 
 The study combines research in public sources with tests in a simulator. Since manufacturers do not publish how their implants work inside, the simulator is the way to test the proposal fairly and repeatably.
 
+The study took about **6 months**: reading papers, standards and bulletins, learning the concepts and watching videos on cryptography, Bluetooth, quantum computing and implant security.
+
 ## 3.1 Literature review
 
 We brought together three lines of research that had never been crossed:

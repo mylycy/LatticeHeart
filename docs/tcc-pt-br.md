@@ -198,6 +198,8 @@ As duas respostas seriam úteis. Um "sim, com condições" dá um projeto de ref
 
 O estudo combina pesquisa em fontes públicas com testes num simulador. Como os fabricantes não publicam como seus implantes funcionam por dentro, o simulador é a forma de testar a proposta de modo justo e repetível.
 
+O estudo levou cerca de **6 meses**: leitura de artigos, normas e boletins, estudo dos conceitos e vídeos sobre criptografia, Bluetooth, computação quântica e segurança de implantes.
+
 ## 3.1 Revisão da literatura
 
 Juntamos três linhas de pesquisa que nunca tinham sido cruzadas:
